@@ -69,6 +69,12 @@ dev = [
 ]
 
 
+# HopKeeper plans features; this branch's dfs2sql path executes them.
+# https://github.com/HKUSHXLab/HopKeeper
+hopkeeper = [
+    "hopkeeper @ git+https://github.com/HKUSHXLab/HopKeeper.git",
+]
+
 # Database adapters
 postgres = [
     "psycopg2-binary",

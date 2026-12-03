@@ -109,6 +109,16 @@ cd fastdfs
 pip install -e .
 ```
 
+### HopKeeper
+
+On this branch, `dfs2sql` accepts feature objects from [HopKeeper](https://github.com/HKUSHXLab/HopKeeper) as well as Featuretools. HopKeeper plans the features. FastDFS compiles them to SQL. The objects are the classes in `hopkeeper.ft_types`, which follow the Featuretools types this path already walks.
+
+```bash
+pip install -e ".[hopkeeper]"
+```
+
+That installs HopKeeper from GitHub. Featuretools features still run through the same checks when HopKeeper is not installed.
+
 ## Quick Start
 
 ### 1. Prepare Your Data

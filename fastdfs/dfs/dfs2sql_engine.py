@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import duckdb
 import featuretools as ft
+
+from .hopkeeper_features import is_identity
 import pandas as pd
 import tqdm
 import woodwork as ww
@@ -151,7 +153,7 @@ def _foreign_keys_read_as_values(
         (dep.dataframe_name, dep.column_name)
         for feature in features
         for dep in [feature, *feature.get_dependencies(deep=True)]
-        if isinstance(dep, ft.IdentityFeature)
+        if is_identity(dep)
     }
     value_keys = set()
     for table_name, col_name in read:

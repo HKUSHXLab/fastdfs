@@ -1,6 +1,5 @@
 from typing import Tuple, Dict, Optional, List, Union
 from pathlib import Path
-import featuretools as ft
 import os
 import pandas as pd
 

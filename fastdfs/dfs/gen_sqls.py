@@ -1,5 +1,7 @@
 import featuretools as ft
 from sql_formatter.core import format_sql
+
+from .hopkeeper_features import is_aggregation_primitive, is_direct_or_aggregation, is_identity
 from sqlglot.expressions import (
     Column,
     Table,
@@ -107,7 +109,7 @@ class FeatureBlock:
             )
             child_group_by_primitive = None
             child_generated_column_name = None
-            if isinstance(self._primitive, ft.primitives.base.AggregationPrimitive):
+            if is_aggregation_primitive(self._primitive):
                 child_group_by_primitive = self._primitive
                 child_generated_column_name = encode_column_for_sql(
                     self._feature.get_name()
@@ -394,11 +396,11 @@ class FeatureBlock:
             The base IdentityFeature, or None if not found
         """
         # If it's an IdentityFeature, we've found it
-        if isinstance(feature, ft.IdentityFeature):
+        if is_identity(feature):
             return feature
-        
+
         # If it's an AggregationFeature or DirectFeature, check base features
-        if isinstance(feature, (ft.AggregationFeature, ft.DirectFeature)):
+        if is_direct_or_aggregation(feature):
             if hasattr(feature, 'base_features') and len(feature.base_features) > 0:
                 return self._get_base_identity_feature(feature.base_features[0])
         

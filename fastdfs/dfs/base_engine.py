@@ -20,6 +20,7 @@ from woodwork.type_sys.utils import col_is_datetime
 
 from ..dataset.rdb import RDB
 from ..dataset.meta import RDBColumnDType, RDBColumnSchema
+from .hopkeeper_features import is_aggregation, is_direct, is_identity
 
 __all__ = [
     'DFSConfig',
@@ -730,7 +731,7 @@ def parse_one_column(
 
 def get_primitive_name(feature):
     """Extract primitive name from an AggregationFeature."""
-    if isinstance(feature, ft.AggregationFeature):
+    if is_aggregation(feature):
         primitive = feature.primitive
         if hasattr(primitive, 'name'):
             return primitive.name.lower()
@@ -753,38 +754,38 @@ def base_feature_is_key(feature, keys):
     """
     # Special case: COUNT over entire entity (not aggregating a key column value)
     # COUNT(entity) uses the entity's index (a key) for grouping, but counts rows
-    if isinstance(feature, ft.AggregationFeature):
+    if is_aggregation(feature):
         if get_primitive_name(feature) == 'count':
             # COUNT over entity: base is IdentityFeature of entity's index
             if feature.base_features:
                 base = feature.base_features[0]
-                if isinstance(base, ft.IdentityFeature):
+                if is_identity(base):
                     # This is COUNT(entity) - counts rows, not key values
                     # Even though it uses a key internally, it's valid
                     return False
-    
+
     # For DirectFeature wrapping COUNT(entity), also allow it
-    if isinstance(feature, ft.DirectFeature):
+    if is_direct(feature):
         if feature.base_features:
             base = feature.base_features[0]
             # Check if base is COUNT over entity
-            if isinstance(base, ft.AggregationFeature):
+            if is_aggregation(base):
                 if get_primitive_name(base) == 'count':
                     if base.base_features:
                         agg_base = base.base_features[0]
-                        if isinstance(agg_base, ft.IdentityFeature):
+                        if is_identity(agg_base):
                             # COUNT over entity - don't filter
                             return False
             # Otherwise check recursively
             return base_feature_is_key(base, keys)
-    
+
     # Original logic: recursively check base features
-    if isinstance(feature, (ft.AggregationFeature, ft.DirectFeature)):
+    if is_aggregation(feature) or is_direct(feature):
         if feature.base_features:
             return base_feature_is_key(feature.base_features[0], keys)
-    
+
     # Check if IdentityFeature is a key
-    elif isinstance(feature, ft.IdentityFeature):
+    elif is_identity(feature):
         return (feature.dataframe_name, feature.get_name()) in keys
     
     else:
