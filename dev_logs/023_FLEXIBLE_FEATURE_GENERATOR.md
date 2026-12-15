@@ -66,7 +66,7 @@ featuretools = ["featuretools"]
 
 `all` stays the database-adapter extra. It does not gain Featuretools.
 
-Pin HopKeeper to a release that contains `fix/keep-both-foreign-keys` (`8de4e71`, "Keep both foreign keys when one table joins the same parent twice"). PyPI `hopkeeper` 0.1.0 still drops the alphabetically later of two foreign keys from one child to the same parent. Until that fix is released, depend on the git commit. Replace the git pin with a version pin after the release.
+Depend on `hopkeeper>=0.1.1`. That release is tag `v0.1.1` (`ac2363e`), which includes the `table[fk]` names and the `rf2sql` executor calls. PyPI `hopkeeper` 0.1.0 still drops the alphabetically later of two foreign keys from one child to the same parent.
 
 Packaging has no cycle: FastDFS depends on HopKeeper, and HopKeeper does not declare FastDFS. Keep it that way. Import HopKeeper inside the planner function, and keep HopKeeper's FastDFS imports inside its execute functions.
 

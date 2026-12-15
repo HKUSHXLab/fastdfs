@@ -39,7 +39,7 @@ dependencies = [
     "pyarrow<21.0.0",
     
     # Relational feature execution. Featuretools is an optional planner and engine.
-    "hopkeeper @ git+https://github.com/HKUSHXLab/HopKeeper.git@8de4e71acc0fc835f6f594120dccf1832edab8c3dd158f4769a5e927f9628a75",
+    "hopkeeper>=0.1.1",
     "woodwork",
     "sqlalchemy",
     "duckdb",
