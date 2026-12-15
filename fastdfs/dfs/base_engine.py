@@ -148,7 +148,7 @@ def __getattr__(name: str):
 
 
 HOPKEEPER_AGGREGATORS = frozenset(
-    {"max", "min", "mean", "std", "count", "mode", "n_unique", "passthrough"}
+    {"max", "min", "mean", "sum", "std", "count", "mode", "num_unique", "passthrough"}
 )
 
 

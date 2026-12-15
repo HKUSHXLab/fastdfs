@@ -78,6 +78,18 @@ def test_default_planner_computes_the_max_quantity():
     assert float(matrix.loc[matrix["uid"] == "u1", col].iloc[0]) == 2.0
 
 
+def test_default_planner_sums_quantity():
+    target = pd.DataFrame({"uid": ["u1", "u2"]})
+    matrix = compute_dfs_features(
+        _orders_rdb(),
+        target,
+        {"uid": "users.uid"},
+        config=DFSConfig(max_depth=2, max_nest=1, agg_primitives=["sum"]),
+    )
+    col = _column(matrix, "users[uid].SUM(orders[uid].qty)")
+    assert float(matrix.loc[matrix["uid"] == "u1", col].iloc[0]) == 3.0
+
+
 def test_hopkeeper_planner_rejects_the_pandas_engine():
     with pytest.raises(ValueError, match="feature_planner='hopkeeper'"):
         DFSConfig(feature_planner="hopkeeper", engine="featuretools")
