@@ -90,6 +90,105 @@ def test_default_planner_sums_quantity():
     assert float(matrix.loc[matrix["uid"] == "u1", col].iloc[0]) == 3.0
 
 
+def test_default_planner_counts_distinct_channels():
+    users = pd.DataFrame({"uid": ["u1", "u2"], "age": [20.0, 30.0]})
+    orders = pd.DataFrame(
+        {
+            "oid": ["o1", "o2", "o3"],
+            "uid": ["u1", "u1", "u2"],
+            "channel": ["web", "app", "web"],
+        }
+    )
+    rdb = create_rdb(
+        {"users": users, "orders": orders},
+        primary_keys={"users": "uid", "orders": "oid"},
+        foreign_keys=[("orders", "uid", "users", "uid")],
+    )
+    target = pd.DataFrame({"uid": ["u1", "u2"]})
+    matrix = compute_dfs_features(
+        rdb,
+        target,
+        {"uid": "users.uid"},
+        config=DFSConfig(max_depth=2, max_nest=1, agg_primitives=["num_unique"]),
+    )
+    col = _column(matrix, "users[uid].NUM_UNIQUE(orders[uid].channel)")
+    assert float(matrix.loc[matrix["uid"] == "u1", col].iloc[0]) == 2.0
+
+
+def test_bool_column_uses_numeric_aggregators():
+    users = pd.DataFrame({"uid": ["u1", "u2"], "age": [20.0, 30.0]})
+    orders = pd.DataFrame(
+        {
+            "oid": ["o1", "o2", "o3", "o4"],
+            "uid": ["u1", "u1", "u1", "u2"],
+            "flag": [True, True, False, True],
+        }
+    )
+    rdb = create_rdb(
+        {"users": users, "orders": orders},
+        primary_keys={"users": "uid", "orders": "oid"},
+        foreign_keys=[("orders", "uid", "users", "uid")],
+    )
+    target = pd.DataFrame({"uid": ["u1", "u2"]})
+    matrix = compute_dfs_features(
+        rdb,
+        target,
+        {"uid": "users.uid"},
+        config=DFSConfig(
+            max_depth=2,
+            max_nest=1,
+            agg_primitives=["max", "mean", "all", "any", "num_true", "percent_true"],
+        ),
+    )
+    names = list(matrix.columns)
+    assert not any(token in name for name in names for token in ("ALL(", "ANY(", "NUM_TRUE(", "PERCENT_TRUE("))
+    col = _column(matrix, "users[uid].MAX(orders[uid].flag)")
+    assert float(matrix.loc[matrix["uid"] == "u1", col].iloc[0]) == 1.0
+    mean = _column(matrix, "users[uid].MEAN(orders[uid].flag)")
+    assert float(matrix.loc[matrix["uid"] == "u1", mean].iloc[0]) == pytest.approx(2 / 3)
+
+
+def test_text_column_is_not_aggregated_and_category_is():
+    users = pd.DataFrame({"uid": ["u1"], "age": [20.0]})
+    orders = pd.DataFrame(
+        {
+            "oid": [f"o{i}" for i in range(12)],
+            "uid": ["u1"] * 12,
+            "channel": ["web", "app"] * 6,
+            "note": [f"sentence {i} about a different topic" for i in range(12)],
+        }
+    )
+    rdb = create_rdb(
+        {"users": users, "orders": orders},
+        primary_keys={"users": "uid", "orders": "oid"},
+        foreign_keys=[("orders", "uid", "users", "uid")],
+    )
+    matrix = compute_dfs_features(
+        rdb,
+        pd.DataFrame({"uid": ["u1"]}),
+        {"uid": "users.uid"},
+        config=DFSConfig(max_depth=2, max_nest=1, agg_primitives=["mode", "num_unique"]),
+    )
+    assert _column(matrix, "users[uid].MODE(orders[uid].channel)")
+    assert _column(matrix, "users[uid].NUM_UNIQUE(orders[uid].channel)")
+    assert not any("note" in name for name in matrix.columns)
+
+
+def test_hopkeeper_planner_rejects_the_old_unique_name():
+    config = DFSConfig(agg_primitives=["n_unique"])
+    from fastdfs.dfs import get_dfs_engine
+
+    engine = get_dfs_engine("rf2sql", config)
+    with pytest.raises(ValueError, match="n_unique"):
+        engine.prepare_features(
+            _orders_rdb(),
+            pd.DataFrame({"uid": ["u1"], "__target_index__": [0]}),
+            {"uid": "users.uid"},
+            None,
+            config,
+        )
+
+
 def test_hopkeeper_planner_rejects_the_pandas_engine():
     with pytest.raises(ValueError, match="feature_planner='hopkeeper'"):
         DFSConfig(feature_planner="hopkeeper", engine="featuretools")

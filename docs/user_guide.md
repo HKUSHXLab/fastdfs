@@ -584,7 +584,7 @@ config = fastdfs.DFSConfig(
 ```
 
 **For small datasets**:
-- `engine="featuretools"` provides richer features
+- Set `feature_planner="hopkeeper"` and `engine="rf2sql"`.
 - Higher `max_depth` values are feasible
 
 ### 4. Feature Selection

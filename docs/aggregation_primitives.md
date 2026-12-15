@@ -1,6 +1,6 @@
 # Aggregation Primitives
 
-FastDFS plans features with HopKeeper by default, or with [Featuretools](https://featuretools.alteryx.com/) Deep Feature Synthesis when `feature_planner="featuretools"`. It computes them with either the **rf2sql** engine (DuckDB SQL) or the **featuretools** engine (pandas). The `agg_primitives` field on `DFSConfig` controls which aggregation functions are applied along relationship paths. Quantile and entropy primitives require the Featuretools planner.
+FastDFS plans features with HopKeeper by default, or with [Featuretools](https://featuretools.alteryx.com/) Deep Feature Synthesis when `feature_planner="featuretools"`. It computes them with either the **rf2sql** engine (DuckDB SQL) or the **featuretools** engine (pandas). The `agg_primitives` field on `DFSConfig` controls which aggregation functions are applied along relationship paths. The default HopKeeper planner accepts `count`, `mean`, `max`, `min`, `sum`, `std`, `mode`, `num_unique`, `all`, `any`, `num_true`, and `percent_true`. It chooses the column kind from the RDB type. `float` columns, including a pandas bool or int, take numeric aggregators, so `sum` applies there. `category` columns take `mode` and `num_unique`. `text` columns take neither. `all`, `any`, `num_true`, and `percent_true` apply to a boolean kind and are used only when requested. A FastDFS RDB has no boolean type, so those four do not fire on a pandas bool column. `median`, `quantile_25`, `quantile_75`, and `discrete_entropy` require `feature_planner="featuretools"`.
 
 ```python
 import fastdfs
@@ -44,7 +44,7 @@ Any name matching `quantile_XX` (e.g. `quantile_50`) is translated to `quantile_
 
 ## rf2sql-supported primitives (recommended)
 
-The **rf2sql** engine (`engine="rf2sql"`) is the default. It generates one SQL query per feature and runs it in DuckDB. Set `rf2sql_sql_workers` &gt; 1 to execute independent feature SQLs on parallel DuckDB connections (default `1` = sequential). The following primitives are **documented and tested** for parity with the featuretools engine (see `tests/test_dfs_engines.py`):
+The **rf2sql** engine (`engine="rf2sql"`) is the default. It generates one SQL query per feature and runs it in DuckDB. Set `rf2sql_sql_workers` &gt; 1 to execute independent feature SQLs on parallel DuckDB connections (default `1` = sequential). The following primitives are **documented and tested** for parity with the featuretools engine (see `tests/test_dfs_engines.py`). `median`, `quantile_25`, `quantile_75`, and `discrete_entropy` are compiled here, and the HopKeeper planner rejects those four names.
 
 | Primitive | Typical column types | SQL / notes |
 |-----------|---------------------|-------------|
@@ -57,6 +57,10 @@ The **rf2sql** engine (`engine="rf2sql"`) is the default. It generates one SQL q
 | `median` | numeric | `median(col)`; booleans cast to integer |
 | `mode` | categorical (string) | `mode(col)` |
 | `num_unique` | any | `COUNT(DISTINCT col)` — Featuretools name; **not** `nunique`. `0` (int64) when there are no child rows |
+| `all` | boolean | `bool_and(CAST(col AS BOOLEAN))`. Nulls are ignored. A stored 0/1 float is cast the same way |
+| `any` | boolean | `bool_or(CAST(col AS BOOLEAN))`. Nulls are ignored |
+| `num_true` | boolean | `coalesce(sum(CAST(CAST(col AS BOOLEAN) AS INTEGER)), 0)`. Nulls are ignored |
+| `percent_true` | boolean | `avg(CAST(coalesce(CAST(col AS BOOLEAN), false) AS INTEGER))`. A null counts as false |
 | `quantile_25` | numeric | `quantile_cont(col, 0.25)` |
 | `quantile_75` | numeric | `quantile_cont(col, 0.75)` |
 | `discrete_entropy` | categorical | `entropy(col)` |
@@ -90,4 +94,4 @@ Legacy SQL mappings exist for `join` → `string_agg` and `arraymax` / `arraymin
 
 - [API reference — `DFSConfig`](api_reference.md#dfsconfig)
 - [User guide — DFS configuration](user_guide.md#dfs-configuration)
-- Implementation: `fastdfs/dfs/base_engine.py` (`DFSConfig`, `_convert_primitives`, custom primitive classes), `fastdfs/dfs/gen_sqls.py` (`handle_agg`)
+- Implementation: `fastdfs/dfs/base_engine.py` (`DFSConfig`, `_convert_primitives`), `fastdfs/dfs/featuretools_primitives.py` (custom primitive classes), `fastdfs/dfs/gen_sqls.py` (`handle_agg`)

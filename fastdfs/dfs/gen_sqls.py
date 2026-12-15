@@ -478,6 +478,30 @@ class FeatureBlock:
 
         return False
 
+    def _boolean_aggregate(self, source_column):
+        """Featuretools boolean aggregators, on BOOLEAN or 0/1 numeric columns.
+
+        ``all`` / ``any`` ignore nulls. ``num_true`` ignores nulls and is 0 when
+        every value is null. ``percent_true`` counts a null as false.
+        """
+        as_bool = Cast(
+            this=source_column,
+            to=Identifier(this="BOOLEAN", quoted=False),
+        )
+        name = self._group_by_primitive.name
+        if name in ("all", "any"):
+            func = "bool_and" if name == "all" else "bool_or"
+            return Anonymous(this=func, expressions=[as_bool])
+        if name == "num_true":
+            as_int = Cast(this=as_bool, to=Identifier(this="INTEGER", quoted=False))
+            return Coalesce(
+                this=Anonymous(this="sum", expressions=[as_int]),
+                expressions=[sqlglot.parse_one("0")],
+            )
+        filled = Coalesce(this=as_bool, expressions=[sqlglot.parse_one("false")])
+        filled_int = Cast(this=filled, to=Identifier(this="INTEGER", quoted=False))
+        return Anonymous(this="avg", expressions=[filled_int])
+
     def handle_agg(self, source_column) -> Anonymous:
         # Aggregations that require numeric types (don't work with boolean in DuckDB)
         numeric_only_primitives = ["mean", "std", "sum", "median", "quantile_25", "quantile_75"]
@@ -522,6 +546,10 @@ class FeatureBlock:
                 this="quantile_cont",
                 expressions=[cast_expression, quantile_literal]
             )
+        elif self._group_by_primitive.name in ("all", "any", "num_true", "percent_true"):
+            # DuckDB has no all/num_true/percent_true, and its any() is a different
+            # function. A pandas bool column is stored as DOUBLE 0/1, so cast first.
+            return self._boolean_aggregate(source_column)
         elif self._group_by_primitive.name in numeric_only_primitives:
             # Only cast boolean to integer for numeric aggregations
             # Check if source feature is boolean before casting

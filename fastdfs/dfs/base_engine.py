@@ -148,8 +148,30 @@ def __getattr__(name: str):
 
 
 HOPKEEPER_AGGREGATORS = frozenset(
-    {"max", "min", "mean", "sum", "std", "count", "mode", "num_unique", "passthrough"}
+    {
+        "max",
+        "min",
+        "mean",
+        "sum",
+        "std",
+        "count",
+        "mode",
+        "num_unique",
+        "all",
+        "any",
+        "num_true",
+        "percent_true",
+        "passthrough",
+    }
 )
+
+# Requested-only. HopKeeper applies them to boolean columns.
+_BOOLEAN_AGGREGATORS = {
+    "all": "All",
+    "any": "Any",
+    "num_true": "NumTrue",
+    "percent_true": "PercentTrue",
+}
 
 
 def reject_hopkeeper_on_featuretools_engine(config: "DFSConfig") -> None:
@@ -460,6 +482,21 @@ class DFSEngine:
                 "HopKeeper planner does not support aggregators "
                 f"{unknown}. Supported names: {sorted(HOPKEEPER_AGGREGATORS)}."
             )
+        requested_bool = [name for name in config.agg_primitives if name in _BOOLEAN_AGGREGATORS]
+        if requested_bool:
+            import hopkeeper.ft_types as hk_types
+
+            missing = [
+                name
+                for name in requested_bool
+                if not hasattr(hk_types, _BOOLEAN_AGGREGATORS[name])
+            ]
+            if missing:
+                raise ValueError(
+                    "This HopKeeper install cannot plan boolean aggregators "
+                    f"{missing}. They need the HopKeeper commit that adds "
+                    "all, any, num_true, and percent_true."
+                )
         if config.max_features > 0 or config.include_entities or config.ignore_entities:
             raise ValueError(
                 "max_features, include_entities, and ignore_entities apply only when "

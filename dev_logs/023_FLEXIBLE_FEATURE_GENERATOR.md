@@ -47,7 +47,7 @@ Map the fields that already exist:
 
 The default `agg_primitives` list is `max`, `min`, `mean`, `std`, `count`, `mode`, which is HopKeeper's `STANDARD_AGGS`. Pass that tuple through. Do not switch to HopKeeper's `DEFAULT_AGGS`.
 
-HopKeeper aggregators are that fixed set plus `n_unique` and `passthrough`. `quantile_25`, `quantile_75`, and `discrete_entropy` stay Featuretools-planner primitives. The HopKeeper planner raises if `agg_primitives` contains anything outside its set.
+HopKeeper aggregators are that fixed set plus `sum`, `num_unique`, `all`, `any`, `num_true`, `percent_true`, and `passthrough`. The planner reads `RDBColumnDType`: `float` (including a pandas bool or int) is numeric, `category` takes `mode` and `num_unique`, and `text` takes no column aggregation. `all`, `any`, `num_true`, and `percent_true` apply to a boolean kind and are emitted only when requested. This schema has no boolean type, so a pandas bool column stays numeric. `median`, `quantile_25`, `quantile_75`, and `discrete_entropy` stay Featuretools-planner primitives. The HopKeeper planner raises if `agg_primitives` contains anything outside its set.
 
 Validate the illegal engine/planner pair and the unknown planner name in a `DFSConfig` model validator, so the error happens at construction.
 
@@ -66,7 +66,13 @@ featuretools = ["featuretools"]
 
 `all` stays the database-adapter extra. It does not gain Featuretools.
 
-Depend on `hopkeeper>=0.1.1`. That release is tag `v0.1.1` (`ac2363e`), which includes the `table[fk]` names and the `rf2sql` executor calls. PyPI `hopkeeper` 0.1.0 still drops the alphabetically later of two foreign keys from one child to the same parent.
+Depend on the HopKeeper branch `feat/unified-fast-api`:
+
+```toml
+"hopkeeper @ git+https://github.com/HKUSHXLab/HopKeeper.git@feat/unified-fast-api"
+```
+
+That branch is at `46a19bb`, which has `sum`, `num_unique`, and the boolean aggregators `all`, `any`, `num_true`, and `percent_true`. A PyPI pin cannot select them: `0.1.1a1` is the previous commit, and stable `0.1.1` sorts above that alpha.
 
 Packaging has no cycle: FastDFS depends on HopKeeper, and HopKeeper does not declare FastDFS. Keep it that way. Import HopKeeper inside the planner function, and keep HopKeeper's FastDFS imports inside its execute functions.
 
