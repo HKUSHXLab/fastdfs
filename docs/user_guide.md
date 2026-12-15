@@ -309,7 +309,7 @@ features = fastdfs.compute_dfs_features(
     key_mappings=key_mappings,         # Column mappings
     cutoff_time_column="timestamp",    # Optional: temporal cutoff
     config=fastdfs.DFSConfig(          # Optional: engine and other settings
-        engine="dfs2sql",              # (the engine must be set here, not in config_overrides)
+        engine="rf2sql",              # (the engine must be set here, not in config_overrides)
     ),
     config_overrides={                 # Optional: per-call DFS parameters
         "max_depth": 2,
@@ -345,7 +345,7 @@ new_features = fastdfs.compute_dfs_features(rdb, new_data, key_mappings)
 When several target dataframes share the same RDB, key mappings and cutoff column, a session plans the features and loads the RDB into DuckDB once, then reuses both for every split:
 
 ```python
-config = fastdfs.DFSConfig(engine="dfs2sql")
+config = fastdfs.DFSConfig(engine="rf2sql")
 
 with fastdfs.DFSSession(
     rdb, key_mappings, cutoff_time_column="timestamp", config=config
@@ -355,7 +355,7 @@ with fastdfs.DFSSession(
     test_features = session.compute(test_df)
 ```
 
-`DFSSession` requires `engine="dfs2sql"`. The feature columns are fixed by the first `compute`, so every split gets the same columns in the same order. For a single feature matrix, `compute_dfs_features` is still the simplest option.
+`DFSSession` requires `engine="rf2sql"`. The feature columns are fixed by the first `compute`, so every split gets the same columns in the same order. For a single feature matrix, `compute_dfs_features` is still the simplest option.
 
 ## Transform Pipeline
 
@@ -437,7 +437,7 @@ pipeline = fastdfs.DFSPipeline(
         HandleDummyTable(),
         RDBTransformWrapper(FeaturizeDatetime(features=["year", "month"]))
     ]),
-    dfs_config=fastdfs.DFSConfig(max_depth=2, engine="dfs2sql")
+    dfs_config=fastdfs.DFSConfig(max_depth=2, engine="rf2sql")
 )
 
 features = pipeline.compute_features(
@@ -452,16 +452,18 @@ features = pipeline.compute_features(
 
 ### DFS Configuration
 
-For a full list of supported aggregation primitives (defaults, dfs2sql vs featuretools, custom quantiles and entropy), see **[Aggregation Primitives](aggregation_primitives.md)**.
+For a full list of supported aggregation primitives (defaults, rf2sql vs featuretools, custom quantiles and entropy), see **[Aggregation Primitives](aggregation_primitives.md)**.
 
 Customize feature generation with `DFSConfig`:
 
 ```python
 config = fastdfs.DFSConfig(
-    agg_primitives=["count", "mean", "max", "min", "std", "sum"],
-    max_depth=3,                    # How deep to traverse relationships
+    feature_planner="hopkeeper",   # "hopkeeper" (default) or "featuretools"
+    agg_primitives=["count", "mean", "max", "min", "std", "mode"],
+    max_depth=3,                    # HopKeeper agg_hop, or Featuretools DFS depth
+    max_nest=2,                     # HopKeeper only
     use_cutoff_time=True,          # Enable temporal consistency
-    engine="dfs2sql"               # Choose engine: "featuretools" or "dfs2sql"
+    engine="rf2sql"               # "rf2sql" (default) or "featuretools"
 )
 
 features = fastdfs.compute_dfs_features(
@@ -480,19 +482,19 @@ features = fastdfs.compute_dfs_features(
 - **Cons**: Memory intensive, slower on large data
 
 ```python
-config = fastdfs.DFSConfig(engine="featuretools", max_depth=2)
+config = fastdfs.DFSConfig(feature_planner="featuretools", engine="featuretools", max_depth=2)
 ```
 
-#### DFS2SQL Engine  
+#### RF2SQL Engine  
 - **Best for**: Large datasets (> 1M rows)
 - **Pros**: High performance, low memory usage, SQL-based
 - **Cons**: Limited primitive set, newer codebase
 
 ```python
-config = fastdfs.DFSConfig(engine="dfs2sql", engine_path="/tmp/duckdb.db")
+config = fastdfs.DFSConfig(engine="rf2sql", engine_path="/tmp/duckdb.db")
 ```
 
-After each feature SQL runs, dfs2sql stitches many skinny result tables. The field `dfs2sql_concat_chunk_size` (default 512) controls how many of those tables are concatenated at a time before building the final wide matrix; it is a memory versus overhead tradeoff and does not change numerical results.
+After each feature SQL runs, rf2sql stitches many skinny result tables. The field `rf2sql_concat_chunk_size` (default 512) controls how many of those tables are concatenated at a time before building the final wide matrix; it is a memory versus overhead tradeoff and does not change numerical results.
 
 ### Runtime Configuration Overrides
 
@@ -500,7 +502,7 @@ Override config parameters at runtime:
 
 ```python
 # Use base config
-base_config = fastdfs.DFSConfig(max_depth=2, engine="dfs2sql")
+base_config = fastdfs.DFSConfig(max_depth=2, engine="rf2sql")
 
 # Override for specific computation
 features = fastdfs.compute_dfs_features(
@@ -568,14 +570,14 @@ test_features = fastdfs.compute_dfs_features(
 ### 3. Performance Optimization
 
 **For large datasets**:
-- Use `engine="dfs2sql"` for better performance
+- Use `engine="rf2sql"` for better performance
 - Start with `max_depth=1` and increase gradually
 - Filter columns before DFS to reduce computation
 
 ```python
 # Optimize for large data
 config = fastdfs.DFSConfig(
-    engine="dfs2sql",
+    engine="rf2sql",
     max_depth=1,  # Start shallow
     agg_primitives=["count", "mean"]  # Use fewer primitives
 )
@@ -622,7 +624,7 @@ for i in range(0, len(target_df), chunk_size):
         rdb=rdb,
         target_dataframe=chunk,
         key_mappings=key_mappings,
-        config=fastdfs.DFSConfig(engine="dfs2sql")
+        config=fastdfs.DFSConfig(engine="rf2sql")
     )
     all_features.append(chunk_features)
 
@@ -705,10 +707,10 @@ print(rdb.get_table("users").columns.tolist())
 
 #### 3. Memory Issues with Large Data
 
-**Solution**: Use DFS2SQL engine and reduce feature depth:
+**Solution**: Use RF2SQL engine and reduce feature depth:
 ```python
 config = fastdfs.DFSConfig(
-    engine="dfs2sql",
+    engine="rf2sql",
     max_depth=1,
     agg_primitives=["count", "mean"]  # Fewer primitives
 )

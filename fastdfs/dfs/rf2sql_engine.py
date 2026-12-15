@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import duckdb
-import featuretools as ft
 import pandas as pd
 import tqdm
 import woodwork as ww
@@ -29,26 +28,27 @@ from .base_engine import (
     to_naive_datetime,
 )
 from .duckdb_database import DuckDBBuilder
+from .feature_objects import is_identity
 from .gen_sqls import decode_column_from_sql, features2sql
 from .merge_sql import merge_queries
 
-__all__ = ['DFS2SQLEngine', 'assemble_dfs2sql_feature_frames']
+__all__ = ['RF2SQLEngine', 'assemble_rf2sql_feature_frames']
 
 
-def merge_dfs2sql_feature_frames_legacy(
+def merge_rf2sql_feature_frames_legacy(
     dataframes: List[pd.DataFrame],
     target_index: str,
 ) -> pd.DataFrame:
-    """Sequential left merges (original dfs2sql behavior). Used in tests for parity checks."""
+    """Sequential left merges (original rf2sql behavior). Used in tests for parity checks."""
     if not dataframes:
-        raise ValueError("merge_dfs2sql_feature_frames_legacy: empty dataframes")
+        raise ValueError("merge_rf2sql_feature_frames_legacy: empty dataframes")
     merged_df = dataframes[0]
     for df in dataframes[1:]:
         merged_df = pd.merge(merged_df, df, on=target_index, how="left")
     return merged_df.sort_values(by=target_index).reset_index(drop=True)
 
 
-def assemble_dfs2sql_feature_frames(
+def assemble_rf2sql_feature_frames(
     dataframes: List[pd.DataFrame],
     target_index: str,
     canonical_index: pd.Index,
@@ -72,7 +72,7 @@ def assemble_dfs2sql_feature_frames(
     """
     if not canonical_index.is_unique:
         raise ValueError(
-            f"assemble_dfs2sql_feature_frames: {target_index!r} must be unique in the target frame."
+            f"assemble_rf2sql_feature_frames: {target_index!r} must be unique in the target frame."
         )
     if not dataframes:
         return pd.DataFrame({target_index: canonical_index.to_numpy()})
@@ -82,13 +82,13 @@ def assemble_dfs2sql_feature_frames(
     for i, df in enumerate(dataframes):
         if target_index not in df.columns:
             raise ValueError(
-                f"assemble_dfs2sql_feature_frames: frame {i} missing column {target_index!r}."
+                f"assemble_rf2sql_feature_frames: frame {i} missing column {target_index!r}."
             )
         part = df.drop_duplicates(subset=[target_index], keep="first").set_index(target_index)
         dup_names = set(part.columns) & seen_cols
         if dup_names:
             raise ValueError(
-                f"assemble_dfs2sql_feature_frames: duplicate feature column(s) {sorted(dup_names)!r}."
+                f"assemble_rf2sql_feature_frames: duplicate feature column(s) {sorted(dup_names)!r}."
             )
         seen_cols.update(part.columns)
         aligned.append(part.reindex(canonical_index))
@@ -108,7 +108,7 @@ def assemble_dfs2sql_feature_frames(
 
 
 def release_duckdb(db: duckdb.DuckDBPyConnection, temp_db_path: Optional[str]) -> None:
-    """Close a dfs2sql DuckDB connection and delete its generated temp DB file, if any.
+    """Close a rf2sql DuckDB connection and delete its generated temp DB file, if any.
 
     ``temp_db_path`` must be set only for a path fastdfs generated itself; this
     function never deletes a user-supplied ``engine_path`` (note that opening a
@@ -138,7 +138,7 @@ def _first_non_float(series: pd.Series) -> Any:
 
 
 def _foreign_keys_read_as_values(
-    rdb: RDB, features: List[ft.FeatureBase]
+    rdb: RDB, features: List[Any]
 ) -> Set[Tuple[str, str]]:
     """(table, column) of foreign keys that a planned feature reads as a value.
 
@@ -151,7 +151,7 @@ def _foreign_keys_read_as_values(
         (dep.dataframe_name, dep.column_name)
         for feature in features
         for dep in [feature, *feature.get_dependencies(deep=True)]
-        if isinstance(dep, ft.IdentityFeature)
+        if is_identity(dep)
     }
     value_keys = set()
     for table_name, col_name in read:
@@ -164,14 +164,14 @@ def _foreign_keys_read_as_values(
 
 
 @dfs_engine
-class DFS2SQLEngine(DFSEngine):
+class RF2SQLEngine(DFSEngine):
     """SQL-based DFS engine implementation."""
 
-    name = "dfs2sql"
+    name = "rf2sql"
     plans_on_empty_frames = True
 
     def open_builder(self, config: DFSConfig) -> Tuple[DuckDBBuilder, str]:
-        """Create a DuckDB builder/connection for dfs2sql (caller owns lifecycle)."""
+        """Create a DuckDB builder/connection for rf2sql (caller owns lifecycle)."""
         engine_path = config.engine_path
         if engine_path is None:
             engine_path = str(Path(tempfile.gettempdir()) / f"fastdfs_{uuid.uuid4()}.db")
@@ -180,9 +180,9 @@ class DFS2SQLEngine(DFSEngine):
         builder = DuckDBBuilder(Path(engine_path))
         try:
             for setting, value in (
-                ("threads", config.dfs2sql_threads),
-                ("memory_limit", config.dfs2sql_memory_limit),
-                ("temp_directory", config.dfs2sql_temp_directory),
+                ("threads", config.rf2sql_threads),
+                ("memory_limit", config.rf2sql_memory_limit),
+                ("temp_directory", config.rf2sql_temp_directory),
             ):
                 if value is not None:
                     builder.db.execute(f"SET {setting} = ?", [value])
@@ -193,7 +193,7 @@ class DFS2SQLEngine(DFSEngine):
         return builder, engine_path
 
     def ingest_rdb_tables(
-        self, builder: DuckDBBuilder, rdb: RDB, features: List[ft.FeatureBase]
+        self, builder: DuckDBBuilder, rdb: RDB, features: List[Any]
     ) -> None:
         """Load all RDB tables into DuckDB (once per warm session).
 
@@ -327,7 +327,7 @@ class DFS2SQLEngine(DFSEngine):
     def plan_feature_sqls(
         self,
         builder: DuckDBBuilder,
-        features: List[ft.FeatureBase],
+        features: List[Any],
         cutoff_time_column: Optional[str],
         config: DFSConfig,
     ) -> Tuple[List[Any], List[str], Optional[str]]:
@@ -366,7 +366,7 @@ class DFS2SQLEngine(DFSEngine):
                 if name != cutoff_time_col_name
             )
         )
-        if config.dfs2sql_merge_queries:
+        if config.rf2sql_merge_queries:
             sqls = merge_queries(sqls)
         return sqls, column_order, cutoff_time_col_name
 
@@ -396,17 +396,17 @@ class DFS2SQLEngine(DFSEngine):
         canonical_index = pd.Index(target_dataframe[target_index].values, name=target_index)
         t0 = time.perf_counter()
         logger.info(
-            "dfs2sql: assembling {} feature frame(s) via concat (chunk_size={}) …",
+            "rf2sql: assembling {} feature frame(s) via concat (chunk_size={}) …",
             len(dataframes),
-            config.dfs2sql_concat_chunk_size,
+            config.rf2sql_concat_chunk_size,
         )
-        merged_df = assemble_dfs2sql_feature_frames(
+        merged_df = assemble_rf2sql_feature_frames(
             dataframes,
             target_index,
             canonical_index,
-            concat_chunk_size=config.dfs2sql_concat_chunk_size,
+            concat_chunk_size=config.rf2sql_concat_chunk_size,
         )
-        logger.info("dfs2sql: assembly finished in {:.2f}s", time.perf_counter() - t0)
+        logger.info("rf2sql: assembly finished in {:.2f}s", time.perf_counter() - t0)
 
         columns_to_exclude = set(target_dataframe.columns) - {target_index}
         feature_columns = [
@@ -422,7 +422,7 @@ class DFS2SQLEngine(DFSEngine):
         target_dataframe: pd.DataFrame,
         key_mappings: Dict[str, str],
         cutoff_time_column: Optional[str],
-        features: List[ft.FeatureBase],
+        features: List[Any],
         config: DFSConfig
     ) -> pd.DataFrame:
         """Compute feature values using SQL generation (one-shot; opens a fresh DuckDB)."""
@@ -449,7 +449,7 @@ class DFS2SQLEngine(DFSEngine):
             release_duckdb(builder.db, engine_path if config.engine_path is None else None)
 
     def _effective_sql_workers(self, config: DFSConfig) -> int:
-        return max(1, int(getattr(config, "dfs2sql_sql_workers", 1) or 1))
+        return max(1, int(getattr(config, "rf2sql_sql_workers", 1) or 1))
 
     @staticmethod
     def _postprocess_sql_frame(
@@ -483,7 +483,7 @@ class DFS2SQLEngine(DFSEngine):
             return dataframes
 
         logger.info(
-            "dfs2sql: executing {} SQL(s) with up to {} concurrent queries",
+            "rf2sql: executing {} SQL(s) with up to {} concurrent queries",
             len(sql_texts),
             workers,
         )

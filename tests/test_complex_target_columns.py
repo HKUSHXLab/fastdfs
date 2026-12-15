@@ -45,7 +45,7 @@ def complex_target_dataframe(rdb_dataset):
     })
     return df
 
-@pytest.mark.parametrize("engine_name", ["featuretools", "dfs2sql"])
+@pytest.mark.parametrize("engine_name", ["featuretools", "rf2sql"])
 def test_complex_target_columns(rdb_dataset, complex_target_dataframe, engine_name):
     """
     Test that target dataframes with complex column types (lists, dicts, arrays)
@@ -58,10 +58,11 @@ def test_complex_target_columns(rdb_dataset, complex_target_dataframe, engine_na
     
     # Configure DFS
     config = DFSConfig(
+        feature_planner="featuretools",
         engine=engine_name,
         max_depth=1,
         agg_primitives=["count"],
-        engine_path="/tmp/test_complex_cols.db"  # Only used for dfs2sql
+        engine_path="/tmp/test_complex_cols.db"  # Only used for rf2sql
     )
     
     # Run DFS

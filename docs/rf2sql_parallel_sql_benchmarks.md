@@ -1,12 +1,12 @@
-# dfs2sql parallel SQL workers — speed comparison
+# rf2sql parallel SQL workers — speed comparison
 
-Benchmarks of **CPU sequential** (`dfs2sql_sql_workers=1`) vs **CPU parallel** (`dfs2sql_sql_workers=4`) for the dfs2sql engine.
+Benchmarks of **CPU sequential** (`rf2sql_sql_workers=1`) vs **CPU parallel** (`rf2sql_sql_workers=4`) for the rf2sql engine.
 
 ## Setup
 
 | Setting | Value |
 |---------|--------|
-| Engine | `dfs2sql` (DuckDB CPU) |
+| Engine | `rf2sql` (DuckDB CPU) |
 | Target rows | 10,000 (sampled) |
 | `max_depth` | 4 |
 | `agg_primitives` | `count`, `mean`, `min`, `max` |
@@ -62,9 +62,9 @@ Benchmarks of **CPU sequential** (`dfs2sql_sql_workers=1`) vs **CPU parallel** (
 from fastdfs import DFSConfig
 
 config = DFSConfig(
-    engine="dfs2sql",
-    dfs2sql_sql_workers=4,  # default 1 = sequential
+    engine="rf2sql",
+    rf2sql_sql_workers=4,  # default 1 = sequential
 )
 ```
 
-Parity: parallel results match sequential within numeric tolerance (`tests/test_dfs2sql_parallel.py`).
+Parity: parallel results match sequential within numeric tolerance (`tests/test_rf2sql_parallel.py`).

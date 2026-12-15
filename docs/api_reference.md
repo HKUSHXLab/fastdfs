@@ -108,7 +108,7 @@ features = fastdfs.compute_dfs_features(
     target_dataframe=target_df,
     key_mappings={"user_id": "users.user_id", "item_id": "items.item_id"},
     cutoff_time_column="interaction_time",
-    config=fastdfs.DFSConfig(engine="dfs2sql"),
+    config=fastdfs.DFSConfig(engine="rf2sql"),
     config_overrides={"max_depth": 2}
 )
 ```
@@ -152,7 +152,7 @@ class DFSSession:
 Call `compute(target_df)` per split; call `close()` (or use the session as a context manager) when finished.
 
 **Notes:**
-- Requires `engine="dfs2sql"` (raises `DFSSessionError` otherwise).
+- Requires `engine="rf2sql"` (raises `DFSSessionError` otherwise).
 - The first `compute` freezes the Featuretools feature list, SQL, and DuckDB RDB tables.
 - Later `compute` calls only replace the target/cutoff tables, then re-run SQL + assembly.
 - Feature column order is stable across splits after the first successful compute; later empty splits return those columns with zero rows.
@@ -160,7 +160,7 @@ Call `compute(target_df)` per split; call `close()` (or use the session as a con
 
 **Example:**
 ```python
-config = fastdfs.DFSConfig(engine="dfs2sql", engine_path=":memory:")
+config = fastdfs.DFSConfig(engine="rf2sql", engine_path=":memory:")
 with fastdfs.DFSSession(
     rdb, {"user_id": "users.user_id"}, cutoff_time_column="timestamp", config=config
 ) as session:
@@ -205,7 +205,7 @@ pipeline = fastdfs.DFSPipeline(
         HandleDummyTable(),
         RDBTransformWrapper(FeaturizeDatetime(features=["year", "month"]))
     ]),
-    dfs_config=fastdfs.DFSConfig(max_depth=2, engine="featuretools")
+    dfs_config=fastdfs.DFSConfig(feature_planner="featuretools", max_depth=2, engine="featuretools")
 )
 
 features = pipeline.compute_features(
@@ -226,8 +226,10 @@ Configuration for Deep Feature Synthesis parameters.
 class DFSConfig(pydantic.BaseModel):
     agg_primitives: List[str] = ["max", "min", "mean", "std", "count", "mode"]
     max_depth: int = 2
+    feature_planner: Literal["hopkeeper", "featuretools"] = "hopkeeper"
+    max_nest: int = 2
     use_cutoff_time: bool = True
-    engine: str = "dfs2sql"
+    engine: str = "rf2sql"
     engine_path: Optional[str] = None
     max_features: int = -1
     chunk_size: Optional[int] = None
@@ -238,29 +240,31 @@ class DFSConfig(pydantic.BaseModel):
 - `agg_primitives` (List[str]): Aggregation primitives to use for feature generation
 - `max_depth` (int): Maximum depth for relationship traversal
 - `use_cutoff_time` (bool): Whether to respect temporal cutoff times
-- `engine` (str): DFS engine to use ("featuretools" or "dfs2sql"). `dfs2sql` plans features from column types only (0-row tables) and computes all values in DuckDB, with column types set from RDB metadata and values converted with woodwork's logical types (as full-frame planning did). Timezone-aware datetimes are made naive, keeping the wall time; values with mixed UTC offsets are converted to UTC first.
-- `engine_path` (Optional[str]): Path for engine-specific configuration (e.g., DuckDB file). With `engine="dfs2sql"`, an existing file at this path is **replaced** when the engine opens it, and the file is kept afterwards. Don't point it at a database you want to keep, or share it between sessions or calls that are open at the same time. With `None`, a temporary file is used and deleted afterwards.
+- `feature_planner` (str): `"hopkeeper"` (default) or `"featuretools"`. HopKeeper is installed with FastDFS. The Featuretools planner and the pandas engine require `pip install fastdfs[featuretools]`. `feature_planner="hopkeeper"` with `engine="featuretools"` raises `ValueError`.
+- `max_nest` (int): HopKeeper nesting limit (default 2). Ignored by the Featuretools planner. `max_depth` is HopKeeper's `agg_hop`.
+- `engine` (str): `"rf2sql"` (default) compiles the planned features to DuckDB SQL. `"featuretools"` computes a Featuretools plan with pandas. With the Featuretools planner, `rf2sql` plans from column types only (0-row tables) and computes values in DuckDB, with column types set from RDB metadata and values converted with woodwork's logical types. Timezone-aware datetimes are made naive, keeping the wall time; values with mixed UTC offsets are converted to UTC first.
+- `engine_path` (Optional[str]): Path for engine-specific configuration (e.g., DuckDB file). With `engine="rf2sql"`, an existing file at this path is **replaced** when the engine opens it, and the file is kept afterwards. Don't point it at a database you want to keep, or share it between sessions or calls that are open at the same time. With `None`, a temporary file is used and deleted afterwards.
 - `max_features` (int): Maximum number of features to generate (-1 for unlimited)
 - `chunk_size` (Optional[int]): Chunk size for batch processing
 - `n_jobs` (int): Number of parallel jobs for computation
 
 Unknown keys, passed to `DFSConfig(...)` or in `config_overrides`, are ignored with a `UserWarning` that names the key and suggests the closest field (e.g. `max_dpeth` → `max_depth`). To make them errors: `warnings.filterwarnings("error", message="Unknown DFSConfig key")`.
 
-**Aggregation primitives:** See **[Aggregation Primitives](aggregation_primitives.md)** for defaults, FastDFS-specific primitives (`quantile_25`, `quantile_75`, `discrete_entropy`), dfs2sql vs featuretools support, SQL mappings, and categorical encoding notes.
+**Aggregation primitives:** See **[Aggregation Primitives](aggregation_primitives.md)** for defaults, FastDFS-specific primitives (`quantile_25`, `quantile_75`, `discrete_entropy`), rf2sql vs featuretools support, SQL mappings, and categorical encoding notes.
 
 **Example:**
 ```python
 config = fastdfs.DFSConfig(
     agg_primitives=["count", "mean", "max", "min"],
     max_depth=3,
-    engine="dfs2sql",
+    engine="rf2sql",
     use_cutoff_time=True
 )
 ```
 
 **Engine Comparison:**
 
-| Feature | featuretools | dfs2sql |
+| Feature | featuretools | rf2sql |
 |---------|-------------|---------|
 | **Performance** | Good for small data (< 1M rows) | Excellent for large data (> 1M rows) |
 | **Memory Usage** | High (pandas-based) | Low (SQL-based) |
@@ -648,12 +652,12 @@ class DFSEngine:
 from fastdfs.dfs import get_dfs_engine
 
 # Get featuretools engine
-config = DFSConfig(engine="featuretools")
+config = DFSConfig(feature_planner="featuretools", engine="featuretools")
 ft_engine = get_dfs_engine("featuretools", config)
 
-# Get DFS2SQL engine  
-config = DFSConfig(engine="dfs2sql", engine_path="/tmp/features.db")
-sql_engine = get_dfs_engine("dfs2sql", config)
+# Get RF2SQL engine  
+config = DFSConfig(engine="rf2sql", engine_path="/tmp/features.db")
+sql_engine = get_dfs_engine("rf2sql", config)
 ```
 
 ## Utility Functions

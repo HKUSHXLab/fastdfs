@@ -15,7 +15,7 @@ from .base_engine import (
     dfs_feature_renames,
     get_dfs_engine,
 )
-from .dfs2sql_engine import DFS2SQLEngine, release_duckdb
+from .rf2sql_engine import RF2SQLEngine, release_duckdb
 from .duckdb_database import DuckDBBuilder
 
 __all__ = ["DFSSession", "DFSSessionError"]
@@ -47,9 +47,9 @@ class DFSSession:
             config = DFSConfig()
         effective = config.model_copy(deep=True)
 
-        if effective.engine != "dfs2sql":
+        if effective.engine != "rf2sql":
             raise DFSSessionError(
-                f"DFSSession currently requires engine='dfs2sql' (got {effective.engine!r})."
+                f"DFSSession currently requires engine='rf2sql' (got {effective.engine!r})."
             )
 
         # Match compute_dfs_features key handling before any work.
@@ -60,7 +60,7 @@ class DFSSession:
         self._key_mappings = dict(key_mappings)
         self._cutoff_time_column = cutoff_time_column
         self._config = effective
-        self._engine: DFS2SQLEngine = get_dfs_engine("dfs2sql", effective)  # type: ignore[assignment]
+        self._engine: RF2SQLEngine = get_dfs_engine("rf2sql", effective)  # type: ignore[assignment]
 
         self._builder: Optional[DuckDBBuilder] = None
         # Runs release_duckdb on close(), garbage collection or interpreter exit, at most once.

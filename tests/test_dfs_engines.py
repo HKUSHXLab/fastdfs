@@ -15,7 +15,7 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 
-from fastdfs.dfs import DFSConfig, get_dfs_engine, FeaturetoolsEngine, DFS2SQLEngine
+from fastdfs.dfs import DFSConfig, get_dfs_engine, FeaturetoolsEngine, RF2SQLEngine
 from fastdfs.dfs.base_engine import Quantile25, Quantile75, DiscreteEntropy
 from fastdfs.dataset.rdb import RDB
 from fastdfs.api import load_rdb, compute_dfs_features, create_rdb, DFSPipeline
@@ -261,7 +261,7 @@ class TestCustomAggregationPrimitives:
 
     @pytest.fixture
     def engine(self):
-        return get_dfs_engine("featuretools", DFSConfig(engine="featuretools"))
+        return get_dfs_engine("featuretools", DFSConfig(feature_planner="featuretools", engine="featuretools"))
 
     def test_convert_primitives_maps_custom_names(self, engine):
         """Custom primitive names should resolve to primitive objects."""
@@ -308,21 +308,24 @@ class TestDFSConfig:
 
         assert config.max_depth == 2
         assert config.use_cutoff_time == True
-        assert config.engine == "dfs2sql"
+        assert config.engine == "rf2sql"
+        assert config.feature_planner == "hopkeeper"
+        assert config.max_nest == 2
         assert "count" in config.agg_primitives
         assert "mean" in config.agg_primitives
 
     def test_custom_config(self):
         """Test custom DFS configuration."""
         config = DFSConfig(
+            feature_planner="featuretools",
             max_depth=3,
-            engine="dfs2sql",
+            engine="rf2sql",
             agg_primitives=["count", "sum"],
             use_cutoff_time=False
         )
 
         assert config.max_depth == 3
-        assert config.engine == "dfs2sql"
+        assert config.engine == "rf2sql"
         assert config.agg_primitives == ["count", "sum"]
         assert config.use_cutoff_time == False
 
@@ -332,15 +335,15 @@ class TestEngineRegistration:
 
     def test_get_dfs_engine_featuretools(self):
         """Test getting the Featuretools DFS engine."""
-        config = DFSConfig(engine="featuretools")
+        config = DFSConfig(feature_planner="featuretools", engine="featuretools")
         engine = get_dfs_engine("featuretools", config)
         assert isinstance(engine, FeaturetoolsEngine)
 
-    def test_get_dfs_engine_dfs2sql(self):
-        """Test getting the DFS2SQL engine."""
-        config = DFSConfig(engine="dfs2sql")
-        engine = get_dfs_engine("dfs2sql", config)
-        assert isinstance(engine, DFS2SQLEngine)
+    def test_get_dfs_engine_rf2sql(self):
+        """Test getting the RF2SQL engine."""
+        config = DFSConfig(feature_planner="featuretools", engine="rf2sql")
+        engine = get_dfs_engine("rf2sql", config)
+        assert isinstance(engine, RF2SQLEngine)
 
 
 class TestFeaturetoolsEngine:
@@ -348,7 +351,7 @@ class TestFeaturetoolsEngine:
 
     def test_engine_registration(self):
         """Test that Featuretools engine is properly registered."""
-        config = DFSConfig(engine="featuretools")
+        config = DFSConfig(feature_planner="featuretools", engine="featuretools")
         engine = get_dfs_engine("featuretools", config)
         assert isinstance(engine, FeaturetoolsEngine)
         assert engine.name == "featuretools"
@@ -356,6 +359,7 @@ class TestFeaturetoolsEngine:
     def test_compute_features_basic(self, rdb_dataset, target_dataframe, key_mappings):
         """Test basic feature computation with Featuretools engine."""
         config = DFSConfig(
+            feature_planner="featuretools",
             engine="featuretools",
             max_depth=2,
             agg_primitives=["count", "mean"],
@@ -391,6 +395,7 @@ class TestFeaturetoolsEngine:
     def test_compute_features_with_cutoff_time(self, rdb_dataset, target_dataframe, key_mappings):
         """Test feature computation with cutoff time."""
         config = DFSConfig(
+            feature_planner="featuretools",
             engine="featuretools",
             max_depth=2,
             agg_primitives=["count", "mean"],
@@ -423,26 +428,27 @@ class TestFeaturetoolsEngine:
         # Check that result has same number of rows
         assert len(result_df) == len(target_dataframe)
 
-class TestDFS2SQLEngine:
-    """Test DFS2SQL engine implementation."""
+class TestRF2SQLEngine:
+    """Test RF2SQL engine implementation."""
 
     def test_engine_registration(self):
-        """Test that DFS2SQL engine is properly registered."""
-        config = DFSConfig(engine="dfs2sql")
-        engine = get_dfs_engine("dfs2sql", config)
-        assert isinstance(engine, DFS2SQLEngine)
-        assert engine.name == "dfs2sql"
+        """Test that RF2SQL engine is properly registered."""
+        config = DFSConfig(feature_planner="featuretools", engine="rf2sql")
+        engine = get_dfs_engine("rf2sql", config)
+        assert isinstance(engine, RF2SQLEngine)
+        assert engine.name == "rf2sql"
 
     def test_compute_features_basic(self, rdb_dataset, target_dataframe, key_mappings):
-        """Test basic feature computation with DFS2SQL engine."""
+        """Test basic feature computation with RF2SQL engine."""
         config = DFSConfig(
-            engine="dfs2sql",
+            feature_planner="featuretools",
+            engine="rf2sql",
             max_depth=2,
             agg_primitives=["count", "mean"],
             use_cutoff_time=False
         )
 
-        engine = get_dfs_engine("dfs2sql", config)
+        engine = get_dfs_engine("rf2sql", config)
 
         # Compute features
         result_df = engine.compute_features(
@@ -486,7 +492,8 @@ class TestDFS2SQLEngine:
             foreign_keys=[("event", "user_id", "user", "user_id")],
         )
         config = DFSConfig(
-            engine="dfs2sql",
+            feature_planner="featuretools",
+            engine="rf2sql",
             engine_path=":memory:",
             max_depth=2,
             agg_primitives=["num_unique"],
@@ -519,7 +526,7 @@ class TestDFS2SQLEngine:
         monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
         users = pd.DataFrame({"user_id": [1, 2], "age": [25.0, 30.0]})
         rdb = create_rdb(tables={"user": users}, primary_keys={"user": "user_id"})
-        config = DFSConfig(engine="dfs2sql", max_depth=1)
+        config = DFSConfig(feature_planner="featuretools", engine="rf2sql", max_depth=1)
         assert config.engine_path is None
 
         compute_dfs_features(
@@ -533,13 +540,14 @@ class TestDFS2SQLEngine:
 
 
 class TestEngineComparison:
-    """Test that Featuretools and DFS2SQL engines produce equivalent results."""
+    """Test that Featuretools and RF2SQL engines produce equivalent results."""
 
     def test_engines_produce_same_features_basic(self, rdb_dataset, target_dataframe, key_mappings):
         """Test that both engines produce the same features without cutoff time."""
 
         # Configure both engines with identical settings
         config = DFSConfig(
+            feature_planner="featuretools",
             max_depth=2,
             agg_primitives=["count", "mean"],
             use_cutoff_time=False
@@ -554,8 +562,8 @@ class TestEngineComparison:
             cutoff_time_column=None
         )
 
-        # Compute features with DFS2SQL engine
-        sql_engine = get_dfs_engine("dfs2sql", config)
+        # Compute features with RF2SQL engine
+        sql_engine = get_dfs_engine("rf2sql", config)
         sql_result = sql_engine.compute_features(
             rdb=rdb_dataset,
             target_dataframe=target_dataframe,
@@ -576,6 +584,7 @@ class TestEngineComparison:
 
         # Configure both engines with identical settings including cutoff time
         config = DFSConfig(
+            feature_planner="featuretools",
             max_depth=2,
             agg_primitives=["count", "mean"],
             use_cutoff_time=True
@@ -590,8 +599,8 @@ class TestEngineComparison:
             cutoff_time_column="interaction_time"
         )
 
-        # Compute features with DFS2SQL engine
-        sql_engine = get_dfs_engine("dfs2sql", config)
+        # Compute features with RF2SQL engine
+        sql_engine = get_dfs_engine("rf2sql", config)
         sql_result = sql_engine.compute_features(
             rdb=rdb_dataset,
             target_dataframe=target_dataframe,
@@ -610,6 +619,7 @@ class TestEngineComparison:
     def test_engines_produce_same_quantile_features(self, rdb_dataset, target_dataframe, key_mappings):
         """Test quantile_25 and quantile_75 features at depth 3 across both engines."""
         config = DFSConfig(
+            feature_planner="featuretools",
             max_depth=3,
             agg_primitives=["mean", "quantile_25", "quantile_75"],
             use_cutoff_time=False,
@@ -623,7 +633,7 @@ class TestEngineComparison:
             cutoff_time_column=None,
         )
 
-        sql_engine = get_dfs_engine("dfs2sql", config)
+        sql_engine = get_dfs_engine("rf2sql", config)
         sql_result = sql_engine.compute_features(
             rdb=rdb_dataset,
             target_dataframe=target_dataframe,
@@ -650,6 +660,7 @@ class TestEngineComparison:
     ):
         """Test quantile primitives respect temporal cutoff filtering."""
         config = DFSConfig(
+            feature_planner="featuretools",
             max_depth=3,
             agg_primitives=["mean", "quantile_25", "quantile_75"],
             use_cutoff_time=True,
@@ -663,7 +674,7 @@ class TestEngineComparison:
             cutoff_time_column="interaction_time",
         )
 
-        sql_engine = get_dfs_engine("dfs2sql", config)
+        sql_engine = get_dfs_engine("rf2sql", config)
         sql_result = sql_engine.compute_features(
             rdb=rdb_dataset,
             target_dataframe=target_dataframe,
@@ -681,7 +692,7 @@ class TestEngineComparison:
         assert_matches_expected(sql_result[expected.columns], expected)
         compare_engine_results(ft_result, sql_result, target_dataframe.columns)
 
-    @pytest.mark.parametrize("engine_name", ["featuretools", "dfs2sql"])
+    @pytest.mark.parametrize("engine_name", ["featuretools", "rf2sql"])
     @pytest.mark.parametrize("use_cutoff_time", [True, False])
     @pytest.mark.parametrize("max_depth", [1, 2])
     def test_target_dataframe_row_order_is_preserved(self, rdb_dataset, target_dataframe, key_mappings, engine_name, use_cutoff_time, max_depth):
@@ -690,6 +701,7 @@ class TestEngineComparison:
         shuffled_target_df = target_dataframe.sample(frac=1, random_state=42).reset_index(drop=True)
 
         config = DFSConfig(
+            feature_planner="featuretools",
             engine=engine_name,
             max_depth=max_depth,
             agg_primitives=["count", "max", "mean"],
@@ -757,6 +769,7 @@ class TestHighLevelAPI:
             key_mappings=key_mappings,
             config_overrides={
                 "max_depth": 1,
+                "feature_planner": "featuretools",
                 "engine": "featuretools",
                 "agg_primitives": ["count"]
             }
@@ -769,6 +782,7 @@ class TestHighLevelAPI:
     def test_dfs_pipeline(self, rdb_dataset, target_dataframe, key_mappings):
         """Test DFS pipeline functionality."""
         config = DFSConfig(
+            feature_planner="featuretools",
             max_depth=1,
             agg_primitives=["count"],
             engine="featuretools"
@@ -795,7 +809,7 @@ class TestEdgeCases:
 
     def test_unknown_engine(self):
         """Test error for unknown engine name."""
-        config = DFSConfig(engine="nonexistent")
+        config = DFSConfig(feature_planner="featuretools", engine="nonexistent")
 
         with pytest.raises(ValueError, match="Unknown DFS engine"):
             get_dfs_engine("nonexistent", config)
@@ -846,8 +860,9 @@ class TestThoroughCutoffTimeScenarios:
         expected = compute_expected_features(rdb_dataset, target_df, cutoff_time_column="cutoff_time")
 
         # Test with both engines
-        for engine_name in ['featuretools', 'dfs2sql']:
+        for engine_name in ['featuretools', 'rf2sql']:
             config = DFSConfig(
+                feature_planner="featuretools",
                 engine=engine_name,
                 max_depth=2,
                 agg_primitives=["count", "mean"],
@@ -890,8 +905,9 @@ class TestThoroughCutoffTimeScenarios:
 
         # Test with both engines
         results = {}
-        for engine_name in ['featuretools', 'dfs2sql']:
+        for engine_name in ['featuretools', 'rf2sql']:
             config = DFSConfig(
+                feature_planner="featuretools",
                 engine=engine_name,
                 max_depth=2,
                 agg_primitives=["count", "mean"],
@@ -926,7 +942,7 @@ class TestThoroughCutoffTimeScenarios:
             print(f"✓ {engine_name}: Cutoff after all interactions includes all data correctly")
 
         # Compare results between engines
-        compare_engine_results(results['featuretools'], results['dfs2sql'], target_df.columns)
+        compare_engine_results(results['featuretools'], results['rf2sql'], target_df.columns)
 
     def test_partial_cutoff_scenarios(self, rdb_dataset, cutoff_test_scenarios, key_mappings):
         """Test cutoff times that include partial interaction data."""
@@ -953,8 +969,9 @@ class TestThoroughCutoffTimeScenarios:
 
             # Test with both engines
             results = {}
-            for engine_name in ['featuretools', 'dfs2sql']:
+            for engine_name in ['featuretools', 'rf2sql']:
                 config = DFSConfig(
+                    feature_planner="featuretools",
                     engine=engine_name,
                     max_depth=2,
                     agg_primitives=["count", "mean"],
@@ -989,7 +1006,7 @@ class TestThoroughCutoffTimeScenarios:
                     f"{engine_name} {scenario_name}: Expected item count {expected_item_count}, got {actual_item_count}"
 
             # Compare results between engines
-            compare_engine_results(results['featuretools'], results['dfs2sql'], target_df.columns)
+            compare_engine_results(results['featuretools'], results['rf2sql'], target_df.columns)
             print(f"✓ {scenario_name}: Both engines produce correct and consistent results")
 
     def test_exact_timestamp_boundary(self, rdb_dataset, cutoff_test_scenarios, key_mappings):
@@ -1016,8 +1033,9 @@ class TestThoroughCutoffTimeScenarios:
 
         # Test with both engines - expecting correct behavior (strict <)
         results = {}
-        for engine_name in ['featuretools', 'dfs2sql']:
+        for engine_name in ['featuretools', 'rf2sql']:
             config = DFSConfig(
+                feature_planner="featuretools",
                 engine=engine_name,
                 max_depth=2,
                 agg_primitives=["count"],
@@ -1053,7 +1071,7 @@ class TestThoroughCutoffTimeScenarios:
             print(f"✓ {engine_name}: Correctly excludes interactions AT cutoff timestamp")
 
         # Compare results between engines - they should be identical
-        compare_engine_results(results['featuretools'], results['dfs2sql'], target_df.columns)
+        compare_engine_results(results['featuretools'], results['rf2sql'], target_df.columns)
 
     def test_engine_consistency_across_all_scenarios(self, rdb_dataset, cutoff_test_scenarios, key_mappings):
         """Test that both engines produce identical results across all cutoff scenarios.
@@ -1070,11 +1088,11 @@ class TestThoroughCutoffTimeScenarios:
             expected = compute_expected_features(rdb_dataset, target_df, cutoff_time_column="cutoff_time")
 
             # Get results from both engines
-            ft_config = DFSConfig(engine="featuretools", max_depth=2, agg_primitives=["count", "mean"], use_cutoff_time=True)
-            sql_config = DFSConfig(engine="dfs2sql", max_depth=2, agg_primitives=["count", "mean"], use_cutoff_time=True)
+            ft_config = DFSConfig(feature_planner="featuretools", engine="featuretools", max_depth=2, agg_primitives=["count", "mean"], use_cutoff_time=True)
+            sql_config = DFSConfig(feature_planner="featuretools", engine="rf2sql", max_depth=2, agg_primitives=["count", "mean"], use_cutoff_time=True)
 
             ft_engine = get_dfs_engine("featuretools", ft_config)
-            sql_engine = get_dfs_engine("dfs2sql", sql_config)
+            sql_engine = get_dfs_engine("rf2sql", sql_config)
 
             ft_result = ft_engine.compute_features(
                 rdb=rdb_dataset, target_dataframe=target_df, key_mappings=key_mappings, cutoff_time_column="cutoff_time"

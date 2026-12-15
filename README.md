@@ -27,9 +27,9 @@ enriched_df = fastdfs.compute_dfs_features(
 # Result: Original columns + 50+ new features like user_avg_rating, item_count_purchases, etc.
 ```
 
-## 🆕 Parallel SQL (DFS2SQL Engine)
+## 🆕 Parallel SQL (RF2SQL Engine)
 
-DFS2SQL can run independent feature queries on **multiple DuckDB connections** via `dfs2sql_sql_workers` (default `1` = sequential). Cutoff plans are emitted as self-contained `WITH … SELECT` statements so workers do not share temp tables.
+RF2SQL can run independent feature queries on **multiple DuckDB connections** via `rf2sql_sql_workers` (default `1` = sequential). Cutoff plans are emitted as self-contained `WITH … SELECT` statements so workers do not share temp tables.
 
 ```python
 features = fastdfs.compute_dfs_features(
@@ -38,23 +38,23 @@ features = fastdfs.compute_dfs_features(
     key_mappings=key_mappings,
     cutoff_time_column="interaction_time",
     config=fastdfs.DFSConfig(
-        engine="dfs2sql",
+        engine="rf2sql",
         engine_path=":memory:",
-        dfs2sql_sql_workers=2,
-        dfs2sql_threads=8,
-        dfs2sql_memory_limit="4GB",
+        rf2sql_sql_workers=2,
+        rf2sql_threads=8,
+        rf2sql_memory_limit="4GB",
     ),
 )
 ```
 
 Workers share one database, including when `engine_path=":memory:"`.
-The worker count controls concurrent queries; `dfs2sql_threads` controls DuckDB's
+The worker count controls concurrent queries; `rf2sql_threads` controls DuckDB's
 global thread budget. More workers can use more memory and are not always faster.
 Start with one worker when memory is limited.
 
 Compatible feature queries share projections by default. Set
-`dfs2sql_merge_queries=False` to execute them separately. DuckDB resource settings
-default to its own defaults; `dfs2sql_temp_directory` sets the spill directory.
+`rf2sql_merge_queries=False` to execute them separately. DuckDB resource settings
+default to its own defaults; `rf2sql_temp_directory` sets the spill directory.
 The DuckDB memory limit does not limit pandas frames or total process memory.
 Parallel floating-point aggregation and tied MODE values can differ between runs.
 
@@ -66,14 +66,14 @@ Parallel floating-point aggregation and tied MODE values can differ between runs
 | amazon (churn) | **4.7×** | **2.0×** |
 | stackexchange (churn) | **1.1×** | **1.1×** |
 
-Full tables and setup notes: [dfs2sql parallel SQL benchmarks](docs/dfs2sql_parallel_sql_benchmarks.md).
+Full tables and setup notes: [rf2sql parallel SQL benchmarks](docs/rf2sql_parallel_sql_benchmarks.md).
 
 ## Multi-split sessions (train / val / test)
 
-When the RDB is fixed and only the target rows change, reuse planning and DuckDB ingest with `DFSSession` (`engine="dfs2sql"`):
+When the RDB is fixed and only the target rows change, reuse planning and DuckDB ingest with `DFSSession` (`engine="rf2sql"`):
 
 ```python
-config = fastdfs.DFSConfig(engine="dfs2sql", engine_path=":memory:")
+config = fastdfs.DFSConfig(engine="rf2sql", engine_path=":memory:")
 with fastdfs.DFSSession(
     rdb,
     key_mappings={"user_id": "user.user_id", "item_id": "item.item_id"},
@@ -89,7 +89,7 @@ For a single target matrix, keep using `compute_dfs_features`. See `examples/ses
 
 ## Engine Comparison
 
-| Feature | Featuretools | DFS2SQL |
+| Feature | Featuretools | RF2SQL |
 |---------|-------------|---------|
 | **Performance** | Good for small data | Excellent for large data; optional parallel SQL workers |
 | **Memory Usage** | High (pandas) | Low (SQL-based) |
@@ -100,7 +100,10 @@ For a single target matrix, keep using `compute_dfs_features`. See `examples/ses
 
 ```bash
 pip install fastdfs
+pip install 'fastdfs[featuretools]'  # Featuretools planner and pandas engine
 ```
+
+`pip install fastdfs` installs HopKeeper and does not install Featuretools. The default planner is HopKeeper and the default engine is `rf2sql`.
 
 Or for development:
 ```bash
@@ -245,7 +248,7 @@ pipeline = fastdfs.DFSPipeline(
         HandleDummyTable(),
         RDBTransformWrapper(FeaturizeDatetime(features=["year", "month", "hour"]))
     ]),
-    dfs_config=fastdfs.DFSConfig(max_depth=3, engine="dfs2sql")
+    dfs_config=fastdfs.DFSConfig(max_depth=3, engine="rf2sql")
 )
 
 features = pipeline.run(
@@ -259,8 +262,8 @@ features = pipeline.run(
 ## Key Features
 
 - **Table-Centric Design**: Augment any dataframe, not just predefined datasets
-- **Multiple DFS Engines**: Choose between Featuretools (pandas) or DFS2SQL (high-performance)
-- **🆕 Parallel Feature SQL**: Scale dfs2sql with `dfs2sql_sql_workers` (multi-connection DuckDB)
+- **Multiple DFS Engines**: Choose between Featuretools (pandas) or RF2SQL (high-performance)
+- **🆕 Parallel Feature SQL**: Scale rf2sql with `rf2sql_sql_workers` (multi-connection DuckDB)
 - **Temporal Consistency**: Built-in cutoff time support prevents data leakage
 - **Flexible Key Mapping**: Connect target data to RDB with simple column mappings
 - **Transform Pipeline**: Composable preprocessing transforms for data cleaning
@@ -272,8 +275,8 @@ features = pipeline.run(
 
 - **[User Guide](docs/user_guide.md)**: Complete tutorial with concepts and examples
 - **[API Reference](docs/api_reference.md)**: Detailed API documentation
-- **[Aggregation Primitives](docs/aggregation_primitives.md)**: Supported `agg_primitives` for dfs2sql and featuretools
-- **🆕 [Parallel SQL Benchmarks](docs/dfs2sql_parallel_sql_benchmarks.md)**: Sequential vs parallel dfs2sql speedups
+- **[Aggregation Primitives](docs/aggregation_primitives.md)**: Supported `agg_primitives` for rf2sql and featuretools
+- **🆕 [Parallel SQL Benchmarks](docs/rf2sql_parallel_sql_benchmarks.md)**: Sequential vs parallel rf2sql speedups
 - **[Examples](examples/)**: Runnable code examples
 
 ## Why FastDFS?

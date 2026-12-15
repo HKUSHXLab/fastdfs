@@ -8,14 +8,12 @@ target dataframes and simplified RDB datasets, removing the dependency on tasks.
 import abc
 import difflib
 import warnings
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Literal, Optional, Any, Tuple
 import pandas as pd
-import featuretools as ft
 import numpy as np
 from loguru import logger
 import pydantic
 import woodwork as ww
-from woodwork.column_schema import ColumnSchema
 from woodwork.type_sys.utils import col_is_datetime
 
 from ..dataset.rdb import RDB
@@ -33,7 +31,7 @@ __all__ = [
 ]
 
 
-def dfs_feature_column_name(feature: ft.FeatureBase) -> str:
+def dfs_feature_column_name(feature: Any) -> str:
     """Stable column name for a DFS feature, including Featuretools relationship depth.
 
     Depth is ``FeatureBase.get_depth()`` (0 = identity on the target row, 1 = one hop, …).
@@ -48,7 +46,7 @@ def dfs_feature_column_name(feature: ft.FeatureBase) -> str:
     return f"d{int(feature.get_depth())}__{feature.get_name()}"
 
 
-def dfs_feature_renames(features: List[ft.FeatureBase]) -> Dict[str, str]:
+def dfs_feature_renames(features: List[Any]) -> Dict[str, str]:
     """Map Featuretools feature names to ``dfs_feature_column_name`` where they differ."""
     renames = {}
     for f in features:
@@ -72,7 +70,7 @@ def _warn_unknown_config_keys(keys, known, where: str) -> None:
 class InvalidTimeColumnError(TypeError, ValueError):
     """A time column or cutoff column whose values are not datetimes or numbers.
 
-    Subclasses TypeError, which woodwork raised for these inputs before dfs2sql
+    Subclasses TypeError, which woodwork raised for these inputs before rf2sql
     planned on 0-row frames, and ValueError, since the values are what is wrong.
     """
 
@@ -140,57 +138,28 @@ def coerce_target_key_types(
                     )
 
 
-# Custom quantile aggregation primitives
-class Quantile25(ft.primitives.AggregationPrimitive):
-    """Calculates the 25th percentile (Q1) of a numeric column."""
-    name = "quantile_25"
-    input_types = [ColumnSchema(semantic_tags=['numeric'])]
-    return_type = ColumnSchema(semantic_tags=['numeric'])
-    
-    def get_function(self):
-        def quantile_25(x):
-            return x.quantile(0.25)
-        return quantile_25
+def __getattr__(name: str):
+    """Load Featuretools primitives only when a caller asks for them."""
+    if name in {"Quantile25", "Quantile75", "DiscreteEntropy"}:
+        from . import featuretools_primitives
+
+        return getattr(featuretools_primitives, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-class Quantile75(ft.primitives.AggregationPrimitive):
-    """Calculates the 75th percentile (Q3) of a numeric column."""
-    name = "quantile_75"
-    input_types = [ColumnSchema(semantic_tags=['numeric'])]
-    return_type = ColumnSchema(semantic_tags=['numeric'])
-    
-    def get_function(self):
-        def quantile_75(x):
-            return x.quantile(0.75)
-        return quantile_75
+HOPKEEPER_AGGREGATORS = frozenset(
+    {"max", "min", "mean", "std", "count", "mode", "n_unique", "passthrough"}
+)
 
 
-class DiscreteEntropy(ft.primitives.AggregationPrimitive):
-    """Calculates the discrete entropy of a categorical column.
-    
-    Entropy formula: -Σ(p * log2(p)) where p is the probability of each category.
-    This measures the uncertainty/randomness in the categorical distribution.
-    """
-    name = "discrete_entropy"
-    input_types = [ColumnSchema(semantic_tags=['category'])]
-    return_type = ColumnSchema(semantic_tags=['numeric'])
-    
-    def get_function(self):
-        def discrete_entropy(x):
-            from collections import Counter
-            import numpy as np
-            # Drop NaN/None values
-            non_null_values = x.dropna()
-            if len(non_null_values) == 0:
-                return np.nan
-            # Count frequencies
-            counts = Counter(non_null_values)
-            total = len(non_null_values)
-            # Calculate probabilities
-            probs = [count / total for count in counts.values()]
-            # Calculate entropy: -Σ(p * log2(p))
-            return -sum(p * np.log2(p) for p in probs if p > 0)
-        return discrete_entropy
+def reject_hopkeeper_on_featuretools_engine(config: "DFSConfig") -> None:
+    """The pandas engine computes Featuretools feature objects, not HopKeeper's."""
+    if config.feature_planner == "hopkeeper" and config.engine == "featuretools":
+        raise ValueError(
+            "feature_planner='hopkeeper' cannot be computed with engine='featuretools'. "
+            "Use engine='rf2sql', or set feature_planner='featuretools'."
+        )
+
 
 class DFSConfig(pydantic.BaseModel):
     """
@@ -202,25 +171,31 @@ class DFSConfig(pydantic.BaseModel):
     Attributes:
         agg_primitives: List of aggregation primitive names to use. See
             ``docs/aggregation_primitives.md`` in the package repo for supported
-            primitives per engine (dfs2sql vs featuretools).
+            primitives per engine (rf2sql vs featuretools).
         max_depth: Maximum depth for feature generation
         use_cutoff_time: Whether to use temporal cutoff times
-        engine: Name of the DFS engine to use for computation
+        feature_planner: Who builds the feature list. ``hopkeeper`` is the default.
+            ``featuretools`` runs Featuretools DFS and requires the
+            ``fastdfs[featuretools]`` extra.
+        max_nest: HopKeeper nesting limit. Ignored by the Featuretools planner.
+        engine: Name of the engine that computes feature values. ``rf2sql``
+            compiles the planned features to DuckDB SQL. ``featuretools`` is
+            the pandas executor and requires ``feature_planner='featuretools'``.
         engine_path: Optional path for engine-specific configuration
         max_features: Maximum number of features to generate
         include_entities: List of entities to include in feature generation
         ignore_entities: List of entities to ignore in feature generation
         chunk_size: Chunk size for batch processing
         n_jobs: Number of parallel jobs for computation
-        dfs2sql_concat_chunk_size: dfs2sql only — number of per-feature SQL frames to concat per
+        rf2sql_concat_chunk_size: rf2sql only — number of per-feature SQL frames to concat per
             intermediate block when assembling the wide matrix (default 512).
-        dfs2sql_sql_workers: Number of concurrent queries sharing one DuckDB database.
-        dfs2sql_merge_queries: Merge compatible feature projections before execution.
-        dfs2sql_threads: Global DuckDB thread count, independent of worker count.
-        dfs2sql_memory_limit: DuckDB memory limit; does not limit total process memory.
-        dfs2sql_temp_directory: Directory for DuckDB spill files.
+        rf2sql_sql_workers: Number of concurrent queries sharing one DuckDB database.
+        rf2sql_merge_queries: Merge compatible feature projections before execution.
+        rf2sql_threads: Global DuckDB thread count, independent of worker count.
+        rf2sql_memory_limit: DuckDB memory limit; does not limit total process memory.
+        rf2sql_temp_directory: Directory for DuckDB spill files.
         include_cutoff_time: When True, include RDB rows whose time equals the task cutoff
-            (``<=`` in dfs2sql; featuretools ``include_cutoff_time=True``). Default False keeps
+            (``<=`` in rf2sql; featuretools ``include_cutoff_time=True``). Default False keeps
             strict ``<`` for other datasets.
     """
     agg_primitives: List[str] = [
@@ -232,23 +207,25 @@ class DFSConfig(pydantic.BaseModel):
         "mode",
     ]
     max_depth: int = 2
+    feature_planner: Literal["hopkeeper", "featuretools"] = "hopkeeper"
+    max_nest: int = pydantic.Field(default=2, ge=0)
     use_cutoff_time: bool = True
-    engine: str = "dfs2sql"
+    engine: str = "rf2sql"
     engine_path: Optional[str] = None
     max_features: int = -1
     include_entities: Optional[List[str]] = None
     ignore_entities: Optional[List[str]] = None
     chunk_size: Optional[int] = None
     n_jobs: int = 1
-    # dfs2sql: when stitching one DuckDB result per feature, concat this many skinny frames
+    # rf2sql: when stitching one DuckDB result per feature, concat this many skinny frames
     # at a time before a final horizontal concat (memory vs overhead tradeoff).
-    dfs2sql_concat_chunk_size: int = 512
+    rf2sql_concat_chunk_size: int = 512
     # Concurrent queries share one DuckDB database.
-    dfs2sql_sql_workers: int = 1
-    dfs2sql_merge_queries: bool = True
-    dfs2sql_threads: Optional[int] = pydantic.Field(default=None, ge=1)
-    dfs2sql_memory_limit: Optional[str] = None
-    dfs2sql_temp_directory: Optional[str] = None
+    rf2sql_sql_workers: int = 1
+    rf2sql_merge_queries: bool = True
+    rf2sql_threads: Optional[int] = pydantic.Field(default=None, ge=1)
+    rf2sql_memory_limit: Optional[str] = None
+    rf2sql_temp_directory: Optional[str] = None
     include_cutoff_time: bool = False
 
     @pydantic.model_validator(mode="before")
@@ -258,6 +235,11 @@ class DFSConfig(pydantic.BaseModel):
         if isinstance(data, dict):
             _warn_unknown_config_keys(data, cls.model_fields, "DFSConfig")
         return data
+
+    @pydantic.model_validator(mode="after")
+    def _planner_matches_engine(self) -> "DFSConfig":
+        reject_hopkeeper_on_featuretools_engine(self)
+        return self
 
 
 class DFSEngine:
@@ -300,6 +282,7 @@ class DFSEngine:
                 # Only declared fields: hasattr() would also accept methods like copy.
                 if key in DFSConfig.model_fields:
                     setattr(effective_config, key, value)
+            reject_hopkeeper_on_featuretools_engine(effective_config)
 
         return self._compute_features_impl(
             rdb, target_dataframe, key_mappings, cutoff_time_column, effective_config
@@ -417,19 +400,12 @@ class DFSEngine:
         key_mappings: Dict[str, str],
         cutoff_time_column: Optional[str],
         config: DFSConfig
-    ) -> List[ft.FeatureBase]:
-        """
-        Prepare feature specifications using featuretools DFS.
+    ) -> List[Any]:
+        """Build the feature list for one planner.
 
-        This method builds the EntitySet, runs featuretools DFS to generate
-        feature specifications, and filters the results based on configuration.
-        
-        For multiple key mappings, processes each separately to work around
-        featuretools' path-sharing bug where shared downstream entities omit
-        feature generation from secondary relationship paths.
-
-        Returns:
-            List of featuretools FeatureBase objects representing features to compute
+        Several key mappings are planned one key at a time and unioned by
+        feature name. ``feature_planner='hopkeeper'`` calls HopKeeper.
+        ``feature_planner='featuretools'`` runs Featuretools DFS.
         """
         
         # Workaround for multiple keys: process each key separately
@@ -459,8 +435,66 @@ class DFSEngine:
             
             logger.info(f"Total unique features from all keys: {len(all_features)}")
             return all_features
-        
-        # Single key mapping - standard DFS logic
+
+        if config.feature_planner == "hopkeeper":
+            return self._prepare_hopkeeper_features(
+                rdb, target_dataframe, key_mappings, config
+            )
+        if config.feature_planner == "featuretools":
+            return self._prepare_featuretools_features(
+                rdb, target_dataframe, key_mappings, cutoff_time_column, config
+            )
+        raise ValueError(f"Unknown feature_planner: {config.feature_planner!r}")
+
+    def _prepare_hopkeeper_features(
+        self,
+        rdb: RDB,
+        target_dataframe: pd.DataFrame,
+        key_mappings: Dict[str, str],
+        config: DFSConfig,
+    ) -> List[Any]:
+        """Plan with HopKeeper and return the lowered feature objects."""
+        unknown = [name for name in config.agg_primitives if name not in HOPKEEPER_AGGREGATORS]
+        if unknown:
+            raise ValueError(
+                "HopKeeper planner does not support aggregators "
+                f"{unknown}. Supported names: {sorted(HOPKEEPER_AGGREGATORS)}."
+            )
+        if config.max_features > 0 or config.include_entities or config.ignore_entities:
+            raise ValueError(
+                "max_features, include_entities, and ignore_entities apply only when "
+                "feature_planner='featuretools'."
+            )
+        if len(key_mappings) != 1:
+            raise ValueError("HopKeeper planning expects one key mapping per call.")
+        rdb_ref = next(iter(key_mappings.values()))
+        parent_table = rdb_ref.split(".", 1)[0]
+        from hopkeeper.execute import plan_features_for_rdb
+
+        _bundle, _planned, features, _hops = plan_features_for_rdb(
+            rdb,
+            target_dataframe,
+            key_mappings,
+            entity_table=parent_table,
+            agg_hop=config.max_depth,
+            max_nest=config.max_nest,
+            aggregators=tuple(config.agg_primitives),
+            periodic=False,
+        )
+        return features
+
+    def _prepare_featuretools_features(
+        self,
+        rdb: RDB,
+        target_dataframe: pd.DataFrame,
+        key_mappings: Dict[str, str],
+        cutoff_time_column: Optional[str],
+        config: DFSConfig,
+    ) -> List[Any]:
+        """Plan with Featuretools DFS. Imports Featuretools on this path only."""
+        from .feature_objects import featuretools_module
+
+        ft = featuretools_module()
         entity_set = self._build_entity_set_from_rdb(rdb)
 
         target_entity_name = "__target__"
@@ -503,9 +537,11 @@ class DFSEngine:
 
         return filtered_features
 
-    def _build_entity_set_from_rdb(self, rdb: RDB) -> ft.EntitySet:
+    def _build_entity_set_from_rdb(self, rdb: RDB):
         """Build EntitySet from RDB tables only (adapted from existing build_dataframes logic)."""
+        from .feature_objects import featuretools_module
 
+        ft = featuretools_module()
         entity_set = ft.EntitySet(id=rdb.metadata.name)
 
         # Add all RDB tables as entities
@@ -573,7 +609,7 @@ class DFSEngine:
         return entity_set
 
     def _add_target_relationships(
-        self, entity_set: ft.EntitySet, target_entity_name: str, key_mappings: Dict[str, str]
+        self, entity_set, target_entity_name: str, key_mappings: Dict[str, str]
     ):
         """Add relationships from target entity to RDB entities."""
 
@@ -595,6 +631,8 @@ class DFSEngine:
         - Custom quantile primitives: 'quantile_25', 'quantile_75'
         - Custom discrete entropy primitive: 'discrete_entropy'
         """
+        from .featuretools_primitives import DiscreteEntropy, Quantile25, Quantile75
+
         primitives = []
         for prim in primitive_names:
             # Handle custom quantile primitives
@@ -611,11 +649,11 @@ class DFSEngine:
 
     def _filter_features(
         self,
-        features: List[ft.FeatureBase],
-        entity_set: ft.EntitySet,
+        features: List[Any],
+        entity_set,
         target_entity_name: str,
         config: DFSConfig
-    ) -> List[ft.FeatureBase]:
+    ) -> List[Any]:
         """Filter features (adapted from existing filter_features logic)."""
 
         if len(features) == 0:
@@ -650,7 +688,7 @@ class DFSEngine:
         target_dataframe: pd.DataFrame,
         key_mappings: Dict[str, str],
         cutoff_time_column: Optional[str],
-        features: List[ft.FeatureBase],
+        features: List[Any],
         config: DFSConfig
     ) -> pd.DataFrame:
         """
@@ -686,6 +724,11 @@ def dfs_engine(engine_class):
 
 def get_dfs_engine(name: str, config: DFSConfig) -> DFSEngine:
     """Get DFS engine by name."""
+    if name == "featuretools" and name not in _DFS_ENGINE_REGISTRY:
+        from .feature_objects import featuretools_module
+
+        featuretools_module()
+        from . import featuretools_engine  # noqa: F401  (registers FeaturetoolsEngine)
     if name not in _DFS_ENGINE_REGISTRY:
         raise ValueError(f"Unknown DFS engine: {name}")
     return _DFS_ENGINE_REGISTRY[name](config)
@@ -730,7 +773,9 @@ def parse_one_column(
 
 def get_primitive_name(feature):
     """Extract primitive name from an AggregationFeature."""
-    if isinstance(feature, ft.AggregationFeature):
+    from .feature_objects import is_aggregation
+
+    if is_aggregation(feature):
         primitive = feature.primitive
         if hasattr(primitive, 'name'):
             return primitive.name.lower()
@@ -753,38 +798,40 @@ def base_feature_is_key(feature, keys):
     """
     # Special case: COUNT over entire entity (not aggregating a key column value)
     # COUNT(entity) uses the entity's index (a key) for grouping, but counts rows
-    if isinstance(feature, ft.AggregationFeature):
+    from .feature_objects import is_aggregation, is_direct, is_direct_or_aggregation, is_identity
+
+    if is_aggregation(feature):
         if get_primitive_name(feature) == 'count':
             # COUNT over entity: base is IdentityFeature of entity's index
             if feature.base_features:
                 base = feature.base_features[0]
-                if isinstance(base, ft.IdentityFeature):
+                if is_identity(base):
                     # This is COUNT(entity) - counts rows, not key values
                     # Even though it uses a key internally, it's valid
                     return False
     
     # For DirectFeature wrapping COUNT(entity), also allow it
-    if isinstance(feature, ft.DirectFeature):
+    if is_direct(feature):
         if feature.base_features:
             base = feature.base_features[0]
             # Check if base is COUNT over entity
-            if isinstance(base, ft.AggregationFeature):
+            if is_aggregation(base):
                 if get_primitive_name(base) == 'count':
                     if base.base_features:
                         agg_base = base.base_features[0]
-                        if isinstance(agg_base, ft.IdentityFeature):
+                        if is_identity(agg_base):
                             # COUNT over entity - don't filter
                             return False
             # Otherwise check recursively
             return base_feature_is_key(base, keys)
     
     # Original logic: recursively check base features
-    if isinstance(feature, (ft.AggregationFeature, ft.DirectFeature)):
+    if is_direct_or_aggregation(feature):
         if feature.base_features:
             return base_feature_is_key(feature.base_features[0], keys)
     
     # Check if IdentityFeature is a key
-    elif isinstance(feature, ft.IdentityFeature):
+    elif is_identity(feature):
         return (feature.dataframe_name, feature.get_name()) in keys
     
     else:

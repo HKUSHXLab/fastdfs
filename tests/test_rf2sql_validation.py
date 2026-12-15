@@ -1,7 +1,7 @@
-"""dfs2sql validates the RDB itself, since planning only sees 0-row frames.
+"""rf2sql validates the RDB itself, since planning only sees 0-row frames.
 
 Full-frame planning (still used by the featuretools engine) validated the data as a
-side effect; dfs2sql must accept and reject the same RDBs.
+side effect; rf2sql must accept and reject the same RDBs.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import pytest
 from fastdfs.api import compute_dfs_features, create_rdb
 from fastdfs.dfs import DFSConfig, DFSSession, InvalidTimeColumnError, get_dfs_engine
 
-CONFIG = DFSConfig(engine="dfs2sql", engine_path=":memory:", agg_primitives=["count"])
+CONFIG = DFSConfig(feature_planner="featuretools", engine="rf2sql", engine_path=":memory:", agg_primitives=["count"])
 KEYS = {"user_id": "user.user_id"}
 TARGET = pd.DataFrame({"user_id": ["u1", "u2"]})
 
@@ -112,29 +112,29 @@ def _raises(fn):
 
 def _compute(case, engine):
     target = pd.DataFrame({"user_id": ["u1", "u2"], "cut": pd.to_datetime(["2020-04-01"] * 2)})
-    config = DFSConfig(engine=engine, engine_path=":memory:", agg_primitives=["count", "max"])
+    config = DFSConfig(feature_planner="featuretools", engine=engine, engine_path=":memory:", agg_primitives=["count", "max"])
     return compute_dfs_features(PARITY_CASES[case](), target, KEYS, cutoff_time_column="cut", config=config)
 
 
 @pytest.mark.parametrize("case", sorted(PARITY_CASES))
-def test_dfs2sql_matches_full_frame_planning(case):
+def test_rf2sql_matches_full_frame_planning(case):
     # Reference: building the EntitySet from full frames, as the featuretools engine
-    # (and dfs2sql on master) does. Each side gets its own RDB, because full-frame
+    # (and rf2sql on master) does. Each side gets its own RDB, because full-frame
     # planning converts the frames in place.
     full_rdb = PARITY_CASES[case]().canonicalize_key_types()
     full_frame_fails = _raises(
-        lambda: get_dfs_engine("featuretools", DFSConfig(engine="featuretools"))._build_entity_set_from_rdb(full_rdb)
+        lambda: get_dfs_engine("featuretools", DFSConfig(feature_planner="featuretools", engine="featuretools"))._build_entity_set_from_rdb(full_rdb)
     )
-    dfs2sql_fails = _raises(lambda: _compute(case, "dfs2sql"))
-    assert dfs2sql_fails == full_frame_fails, (
+    rf2sql_fails = _raises(lambda: _compute(case, "rf2sql"))
+    assert rf2sql_fails == full_frame_fails, (
         f"full-frame planning {'raises' if full_frame_fails else 'succeeds'}, "
-        f"dfs2sql {'raises' if dfs2sql_fails else 'succeeds'}"
+        f"rf2sql {'raises' if rf2sql_fails else 'succeeds'}"
     )
-    if not dfs2sql_fails:
+    if not rf2sql_fails:
         # Same values as the featuretools engine, which computes from full frames
         # converted by woodwork (string keys avoid its separate numeric-key bug).
         pd.testing.assert_frame_equal(
-            _compute(case, "dfs2sql"), _compute(case, "featuretools"), check_dtype=False
+            _compute(case, "rf2sql"), _compute(case, "featuretools"), check_dtype=False
         )
 
 

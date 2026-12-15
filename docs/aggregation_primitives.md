@@ -1,12 +1,13 @@
 # Aggregation Primitives
 
-FastDFS uses [Featuretools](https://featuretools.alteryx.com/) Deep Feature Synthesis (DFS) to define features, then computes them with either the **featuretools** engine (pandas) or the **dfs2sql** engine (DuckDB SQL). The `agg_primitives` field on `DFSConfig` controls which aggregation functions are applied along relationship paths.
+FastDFS plans features with HopKeeper by default, or with [Featuretools](https://featuretools.alteryx.com/) Deep Feature Synthesis when `feature_planner="featuretools"`. It computes them with either the **rf2sql** engine (DuckDB SQL) or the **featuretools** engine (pandas). The `agg_primitives` field on `DFSConfig` controls which aggregation functions are applied along relationship paths. Quantile and entropy primitives require the Featuretools planner.
 
 ```python
 import fastdfs
 
 config = fastdfs.DFSConfig(
-    engine="dfs2sql",
+    feature_planner="featuretools",
+    engine="rf2sql",
     agg_primitives=[
         "count", "mean", "max", "min", "std", "mode",
         "quantile_25", "quantile_75", "discrete_entropy",
@@ -33,17 +34,17 @@ Defined in `fastdfs.dfs.base_engine.DFSConfig`.
 
 These are implemented in FastDFS (not stock Featuretools names) and registered in `DFSEngine._convert_primitives()`:
 
-| Primitive | Input | Description | dfs2sql (DuckDB) |
+| Primitive | Input | Description | rf2sql (DuckDB) |
 |-----------|-------|-------------|------------------|
 | `quantile_25` | numeric | 25th percentile (pandas `quantile(0.25)`) | `quantile_cont(col, 0.25)` |
 | `quantile_75` | numeric | 75th percentile | `quantile_cont(col, 0.75)` |
 | `discrete_entropy` | categorical | Shannon entropy in bits, \(-\sum p \log_2 p\) | `entropy(col)` |
 
-Any name matching `quantile_XX` (e.g. `quantile_50`) is translated to `quantile_cont(col, XX/100)` in dfs2sql, but only `quantile_25` and `quantile_75` are defined as Featuretools primitive classes in FastDFS today.
+Any name matching `quantile_XX` (e.g. `quantile_50`) is translated to `quantile_cont(col, XX/100)` in rf2sql, but only `quantile_25` and `quantile_75` are defined as Featuretools primitive classes in FastDFS today.
 
-## dfs2sql-supported primitives (recommended)
+## rf2sql-supported primitives (recommended)
 
-The **dfs2sql** engine (`engine="dfs2sql"`) is the default. It generates one SQL query per feature and runs it in DuckDB. Set `dfs2sql_sql_workers` &gt; 1 to execute independent feature SQLs on parallel DuckDB connections (default `1` = sequential). The following primitives are **documented and tested** for parity with the featuretools engine (see `tests/test_dfs_engines.py`):
+The **rf2sql** engine (`engine="rf2sql"`) is the default. It generates one SQL query per feature and runs it in DuckDB. Set `rf2sql_sql_workers` &gt; 1 to execute independent feature SQLs on parallel DuckDB connections (default `1` = sequential). The following primitives are **documented and tested** for parity with the featuretools engine (see `tests/test_dfs_engines.py`):
 
 | Primitive | Typical column types | SQL / notes |
 |-----------|---------------------|-------------|
@@ -66,19 +67,19 @@ By default, RDB `category_t` columns are canonicalized to strings, which suits `
 
 ## featuretools engine
 
-With `engine="featuretools"`, you may pass any [Featuretools aggregation primitive](https://featuretools.alteryx.com/en/stable/api_reference/primitives/descriptions.html) by name (65 built-ins, e.g. `first`, `last`, `skew`, `time_since_last`, `num_unique`). FastDFS custom names (`quantile_25`, `quantile_75`, `discrete_entropy`) are also supported.
+With `feature_planner="featuretools"` and `engine="featuretools"`, you may pass any [Featuretools aggregation primitive](https://featuretools.alteryx.com/en/stable/api_reference/primitives/descriptions.html) by name (65 built-ins, e.g. `first`, `last`, `skew`, `time_since_last`, `num_unique`). The same primitive names work with `engine="rf2sql"` when the planner is Featuretools. FastDFS custom names (`quantile_25`, `quantile_75`, `discrete_entropy`) are also supported. `engine="featuretools"` without `feature_planner="featuretools"` raises, because the default planner is HopKeeper.
 
 Featuretools chooses which primitives apply to which columns based on semantic tags (numeric vs categorical).
 
-## dfs2sql: experimental primitives
+## rf2sql: experimental primitives
 
-For primitives not listed above, dfs2sql falls back to emitting a DuckDB aggregate with the **same name** as the primitive (`gen_sqls.FeatureBlock.handle_agg`). This may work if DuckDB defines a matching aggregate and the column type is valid, but it is **unsupported**: no tests, and many Featuretools primitives (time-based, windowed, or custom logic) will fail at SQL generation or query time.
+For primitives not listed above, rf2sql falls back to emitting a DuckDB aggregate with the **same name** as the primitive (`gen_sqls.FeatureBlock.handle_agg`). This may work if DuckDB defines a matching aggregate and the column type is valid, but it is **unsupported**: no tests, and many Featuretools primitives (time-based, windowed, or custom logic) will fail at SQL generation or query time.
 
 Legacy SQL mappings exist for `join` → `string_agg` and `arraymax` / `arraymin` / `arraymean` → `array_agg`, but FastDFS no longer registers those custom primitive classes in `_convert_primitives()`.
 
 ## Engine comparison
 
-| | `featuretools` | `dfs2sql` |
+| | `featuretools` | `rf2sql` |
 |--|----------------|-----------|
 | **Primitive set** | Featuretools built-ins + FastDFS custom three | Subset in table above (recommended) |
 | **Backend** | pandas | DuckDB |

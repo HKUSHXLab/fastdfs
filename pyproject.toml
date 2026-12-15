@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fastdfs"
-version = "1.3"
+version = "2.0.0"
 description = "Fast Deep Feature Synthesis for tabular data"
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -38,8 +38,9 @@ dependencies = [
     "scikit-learn",
     "pyarrow<21.0.0",
     
-    # DFS engines
-    "featuretools",
+    # Relational feature execution. Featuretools is an optional planner and engine.
+    "hopkeeper @ git+https://github.com/HKUSHXLab/HopKeeper.git@8de4e71acc0fc835f6f594120dccf1832edab8c3dd158f4769a5e927f9628a75",
+    "woodwork",
     "sqlalchemy",
     "duckdb",
     "sqlglot>=27.8.0,<28.0.0",
@@ -58,6 +59,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+featuretools = [
+    "featuretools",
+]
 # Development dependencies
 dev = [
     "pytest>=7.0.0",

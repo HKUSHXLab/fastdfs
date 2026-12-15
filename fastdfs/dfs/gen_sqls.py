@@ -1,4 +1,3 @@
-import featuretools as ft
 from sql_formatter.core import format_sql
 from sqlglot.expressions import (
     Column,
@@ -21,7 +20,13 @@ from sqlglot.expressions import (
     Distinct,
 )
 import sqlglot
-from typing import Tuple, Dict, Optional, List
+from typing import Any, Tuple, Dict, Optional, List
+
+from .feature_objects import (
+    is_aggregation_primitive,
+    is_direct_or_aggregation,
+    is_identity,
+)
 from enum import Enum
 import pandas as pd
 from loguru import logger
@@ -58,13 +63,11 @@ class FeatureBlock:
 
     def __init__(
         self,
-        feature: ft.Feature,
+        feature: Any,
         key_to_join_parent: Optional[str] = None,
-        group_by_primitive: Optional[ft.primitives.base.PrimitiveBase] = None,
+        group_by_primitive: Optional[Any] = None,
         generated_column_name: Optional[str] = None,
-        skip_backward_relationships: Optional[
-            ft.entityset.relationship.Relationship
-        ] = None,
+        skip_backward_relationships: Optional[List[Tuple[bool, Any]]] = None,
         is_first: Optional[bool] = False,
         index_col: Optional[str] = None,
         column_type_map: Optional[Dict[Tuple[str, str], str]] = None,
@@ -107,7 +110,7 @@ class FeatureBlock:
             )
             child_group_by_primitive = None
             child_generated_column_name = None
-            if isinstance(self._primitive, ft.primitives.base.AggregationPrimitive):
+            if is_aggregation_primitive(self._primitive):
                 child_group_by_primitive = self._primitive
                 child_generated_column_name = encode_column_for_sql(
                     self._feature.get_name()
@@ -180,7 +183,7 @@ class FeatureBlock:
 
     def _get_child_skip_backward_relationships(
         self,
-    ) -> Optional[List[Tuple[bool, ft.entityset.relationship.Relationship]]]:
+    ) -> Optional[List[Tuple[bool, Any]]]:
         """Get the child skip backward relationships."""
         relationships_with_directions = (
             self._feature.relationship_path._relationships_with_direction
@@ -394,11 +397,11 @@ class FeatureBlock:
             The base IdentityFeature, or None if not found
         """
         # If it's an IdentityFeature, we've found it
-        if isinstance(feature, ft.IdentityFeature):
+        if is_identity(feature):
             return feature
         
         # If it's an AggregationFeature or DirectFeature, check base features
-        if isinstance(feature, (ft.AggregationFeature, ft.DirectFeature)):
+        if is_direct_or_aggregation(feature):
             if hasattr(feature, 'base_features') and len(feature.base_features) > 0:
                 return self._get_base_identity_feature(feature.base_features[0])
         
@@ -742,7 +745,7 @@ def wrap_cutoff_ctes(
 
 
 def features2sql(
-    features: List[ft.Feature],
+    features: List[Any],
     index_name: str,
     has_cutoff_time: bool,
     cutoff_time_table_name: str,

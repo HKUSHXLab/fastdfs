@@ -10,19 +10,20 @@ import pytest
 
 from fastdfs.api import compute_dfs_features
 from fastdfs.dfs import DFSConfig, InvalidTimeColumnError
-from fastdfs.dfs.dfs2sql_engine import DFS2SQLEngine
+from fastdfs.dfs.rf2sql_engine import RF2SQLEngine
 from fastdfs.dfs.session import DFSSession, DFSSessionError
 
 
 @pytest.fixture
 def dfs_config():
     return DFSConfig(
+        feature_planner="featuretools",
         max_depth=2,
-        engine="dfs2sql",
+        engine="rf2sql",
         engine_path=":memory:",
         agg_primitives=["count", "sum", "mean"],
-        dfs2sql_sql_workers=1,
-        dfs2sql_merge_queries=True,
+        rf2sql_sql_workers=1,
+        rf2sql_merge_queries=True,
     )
 
 
@@ -102,13 +103,13 @@ def test_session_close_blocks_compute(tiny_rdb, dfs_config, train_target):
         session.compute(train_target.copy())
 
 
-def test_session_rejects_non_dfs2sql(tiny_rdb, train_target):
-    with pytest.raises(DFSSessionError, match="dfs2sql"):
+def test_session_rejects_non_rf2sql(tiny_rdb, train_target):
+    with pytest.raises(DFSSessionError, match="rf2sql"):
         DFSSession(
             tiny_rdb,
             {"user_id": "user.user_id"},
             cutoff_time_column="timestamp",
-            config=DFSConfig(engine="featuretools"),
+            config=DFSConfig(feature_planner="featuretools", engine="featuretools"),
         )
 
 
@@ -284,7 +285,7 @@ def test_session_retry_after_failed_first_compute(
     config = dfs_config.model_copy(
         update={"engine_path": str(db_path) if user_engine_path else None}
     )
-    original = DFS2SQLEngine.plan_feature_sqls
+    original = RF2SQLEngine.plan_feature_sqls
     calls = {"n": 0}
 
     def fail_once(self, *args, **kwargs):
@@ -293,7 +294,7 @@ def test_session_retry_after_failed_first_compute(
             raise RuntimeError("transient failure")
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(DFS2SQLEngine, "plan_feature_sqls", fail_once)
+    monkeypatch.setattr(RF2SQLEngine, "plan_feature_sqls", fail_once)
     with DFSSession(
         tiny_rdb,
         {"user_id": "user.user_id"},
@@ -428,7 +429,7 @@ def test_bad_duckdb_setting_leaves_no_temp_file(
     tmp_path, monkeypatch, tiny_rdb, dfs_config, train_target, use_session
 ):
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
-    config = dfs_config.model_copy(update={"engine_path": None, "dfs2sql_memory_limit": "bogus"})
+    config = dfs_config.model_copy(update={"engine_path": None, "rf2sql_memory_limit": "bogus"})
     with pytest.raises(Exception, match="(?i)memory"):
         if use_session:
             with DFSSession(

@@ -79,7 +79,7 @@ def main():
     transformed_rdb = transform_pipeline(rdb)
     
     # 5. One-shot feature generation (single target matrix)
-    print("Generating features with dfs2sql (one-shot)...")
+    print("Generating features with rf2sql (one-shot)...")
     features_df = fastdfs.compute_dfs_features(
         rdb=transformed_rdb,
         target_dataframe=target_df,
@@ -91,7 +91,7 @@ def main():
         # The engine is chosen from config before config_overrides are applied,
         # so set it here rather than in config_overrides.
         config=fastdfs.DFSConfig(
-            engine="dfs2sql",
+            engine="rf2sql",
             max_depth=2,
             agg_primitives=["count", "mean", "max", "min"],
         ),

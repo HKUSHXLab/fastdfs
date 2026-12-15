@@ -57,8 +57,8 @@ def test_target_history_flow():
         "timestamp": pd.to_datetime(["2020-01-05", "2020-01-05", "2020-01-01"])
     })
 
-    # Use DFS2SQL engine (default)
-    config = DFSConfig(max_depth=2)
+    # Use RF2SQL engine (default)
+    config = DFSConfig(feature_planner="featuretools", max_depth=2)
 
     logger.info("Computing DFS features...")
     features = compute_dfs_features(
@@ -67,7 +67,7 @@ def test_target_history_flow():
         key_mappings=key_mappings,
         cutoff_time_column="timestamp",
         config=config,
-        config_overrides={"engine": "dfs2sql"}
+        config_overrides={"engine": "rf2sql"}
     )
 
     cols = features.columns.tolist()

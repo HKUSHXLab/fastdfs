@@ -1,6 +1,6 @@
-"""Tests that dfs2sql column types come from RDB metadata, not from planning.
+"""Tests that rf2sql column types come from RDB metadata, not from planning.
 
-dfs2sql plans on 0-row RDB frames, so Featuretools/woodwork never convert the real
+rf2sql plans on 0-row RDB frames, so Featuretools/woodwork never convert the real
 data. Every type DuckDB computes on is set explicitly at ingest.
 """
 
@@ -88,7 +88,8 @@ def guard_rdb():
 
 GUARD_KEYS = {"user_id": "user.user_id"}
 GUARD_CONFIG = DFSConfig(
-    engine="dfs2sql",
+    feature_planner="featuretools",
+    engine="rf2sql",
     engine_path=":memory:",
     max_depth=3,
     agg_primitives=["count", "sum", "mean", "mode"],
@@ -173,7 +174,8 @@ def test_bool_column_nested_mean_not_truncated():
         pd.DataFrame({"uid": [1]}),
         {"uid": "u.id"},
         config=DFSConfig(
-            engine="dfs2sql",
+            feature_planner="featuretools",
+            engine="rf2sql",
             engine_path=":memory:",
             max_depth=3,
             agg_primitives=["mean", "sum"],
@@ -204,7 +206,7 @@ def _rdb_with_event_times(timestamps):
 
 def test_session_string_cutoffs_across_splits():
     rdb = _rdb_with_event_times(pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03"]))
-    config = DFSConfig(engine="dfs2sql", engine_path=":memory:")
+    config = DFSConfig(feature_planner="featuretools", engine="rf2sql", engine_path=":memory:")
     splits = [
         pd.DataFrame({"user_id": [1, 2], "cut": ["2020-01-05", "2020-01-05"]}),
         pd.DataFrame({"user_id": [1, 2], "cut": ["2020-01-02", "2020-01-05"]}),
@@ -237,7 +239,7 @@ def test_tz_aware_rdb_times_with_naive_cutoff():
         ),
         {"user_id": "user.user_id"},
         cutoff_time_column="cut",
-        config=DFSConfig(engine="dfs2sql", engine_path=":memory:"),
+        config=DFSConfig(feature_planner="featuretools", engine="rf2sql", engine_path=":memory:"),
     )
     assert out["d2__user.COUNT(event)"].tolist() == [2, 1]
 
@@ -256,7 +258,7 @@ def _one_shot_and_session(rdb, splits, config):
 
 def test_string_rdb_time_column_matches_datetimes():
     dates = ["2020-01-01", "2020-01-02", "2020-01-03"]
-    config = DFSConfig(engine="dfs2sql", engine_path=":memory:")
+    config = DFSConfig(feature_planner="featuretools", engine="rf2sql", engine_path=":memory:")
     splits = [
         pd.DataFrame({"user_id": [1, 2], "cut": pd.to_datetime(["2020-01-05", "2020-01-05"])}),
         pd.DataFrame({"user_id": [1, 2], "cut": pd.to_datetime(["2020-01-02", "2020-01-05"])}),
@@ -280,7 +282,7 @@ def test_mixed_offset_cutoffs_compared_in_utc():
         {"user_id": [1, 2], "cut": ["2020-01-02T00:30+01:00", "2020-01-03T00:30+02:00"]}
     )
     one_shot, in_session = _one_shot_and_session(
-        rdb, [split], DFSConfig(engine="dfs2sql", engine_path=":memory:")
+        rdb, [split], DFSConfig(feature_planner="featuretools", engine="rf2sql", engine_path=":memory:")
     )
     assert one_shot[0]["d2__user.COUNT(event)"].tolist() == [1, 0]
     assert in_session[0]["d2__user.COUNT(event)"].tolist() == [1, 0]
@@ -289,7 +291,7 @@ def test_mixed_offset_cutoffs_compared_in_utc():
 def test_unparseable_cutoff_raises():
     rdb = _rdb_with_event_times(pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03"]))
     split = pd.DataFrame({"user_id": [1, 2], "cut": ["not a date", "2020-01-05"]})
-    config = DFSConfig(engine="dfs2sql", engine_path=":memory:")
+    config = DFSConfig(feature_planner="featuretools", engine="rf2sql", engine_path=":memory:")
     match = "Cutoff time column 'cut' has values that cannot be parsed"
     with pytest.raises(ValueError, match=match):
         compute_dfs_features(rdb, split, {"user_id": "user.user_id"}, cutoff_time_column="cut", config=config)
@@ -298,11 +300,11 @@ def test_unparseable_cutoff_raises():
             session.compute(split)
 
 
-@pytest.mark.parametrize("engine, n_rows", [("dfs2sql", 0), ("featuretools", 3)])
+@pytest.mark.parametrize("engine, n_rows", [("rf2sql", 0), ("featuretools", 3)])
 def test_planning_entityset_rows(tiny_rdb, engine, n_rows):
-    # dfs2sql computes values in DuckDB, so it plans on 0-row frames; the
+    # rf2sql computes values in DuckDB, so it plans on 0-row frames; the
     # featuretools engine computes values from the EntitySet and needs full frames.
-    dfs_engine = get_dfs_engine(engine, DFSConfig(engine=engine))
+    dfs_engine = get_dfs_engine(engine, DFSConfig(feature_planner="featuretools", engine=engine))
     entity_set = dfs_engine._build_entity_set_from_rdb(tiny_rdb)
     assert len(entity_set["user"]) == n_rows
 
@@ -375,13 +377,13 @@ def _self_referential_rdb():
 def test_self_referential_key_features_are_category(target, keys, column, expected):
     # Full-frame planning made every key categorical, so features that read a key
     # as a value came out as category; they must not turn into object.
-    config = DFSConfig(engine="dfs2sql", engine_path=":memory:", agg_primitives=["count", "mode"])
+    config = DFSConfig(feature_planner="featuretools", engine="rf2sql", engine_path=":memory:", agg_primitives=["count", "mode"])
     one_shot = compute_dfs_features(_self_referential_rdb(), target.copy(), keys, config=config)
     with DFSSession(_self_referential_rdb(), keys, config=config) as session:
         in_session = session.compute(target.copy())
     reference = compute_dfs_features(
         _self_referential_rdb(), target.copy(), keys,
-        config=DFSConfig(engine="featuretools", agg_primitives=["count", "mode"]),
+        config=DFSConfig(feature_planner="featuretools", engine="featuretools", agg_primitives=["count", "mode"]),
     )
     for out in (one_shot, in_session):
         assert isinstance(out[column].dtype, pd.CategoricalDtype)

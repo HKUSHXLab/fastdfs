@@ -1,4 +1,4 @@
-"""Parallel dfs2sql SQL execution parity tests."""
+"""Parallel rf2sql SQL execution parity tests."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from sqlglot.expressions import Select
 from fastdfs.api import compute_dfs_features
 from fastdfs.dataset.rdb import RDB
 from fastdfs.dfs import DFSConfig
-from fastdfs.dfs.dfs2sql_engine import DFS2SQLEngine
+from fastdfs.dfs.rf2sql_engine import RF2SQLEngine
 from fastdfs.dfs.gen_sqls import features2sql
 from fastdfs.dfs.merge_sql import merge_queries
 
@@ -64,8 +64,8 @@ def key_mappings():
     return {"user_id": "user.user_id", "item_id": "item.item_id"}
 
 
-def test_dfs2sql_sql_workers_default():
-    assert DFSConfig().dfs2sql_sql_workers == 1
+def test_rf2sql_sql_workers_default():
+    assert DFSConfig().rf2sql_sql_workers == 1
 
 
 @pytest.mark.parametrize("use_cutoff", [False, True])
@@ -85,21 +85,21 @@ def test_merge_flag_controls_all_grouping(
 
     results = []
     executed = []
-    original_execute = DFS2SQLEngine._execute_feature_sqls
+    original_execute = RF2SQLEngine._execute_feature_sqls
 
     def execute(
-        engine: DFS2SQLEngine, sqls: List[Select], **kwargs: Any
+        engine: RF2SQLEngine, sqls: List[Select], **kwargs: Any
     ) -> List[pd.DataFrame]:
         executed.append(len(sqls))
         return original_execute(engine, sqls, **kwargs)
 
     for enabled in (False, True):
         with (
-            patch("fastdfs.dfs.dfs2sql_engine.features2sql", side_effect=generate),
+            patch("fastdfs.dfs.rf2sql_engine.features2sql", side_effect=generate),
             patch(
-                "fastdfs.dfs.dfs2sql_engine.merge_queries", wraps=merge_queries
+                "fastdfs.dfs.rf2sql_engine.merge_queries", wraps=merge_queries
             ) as merger,
-            patch.object(DFS2SQLEngine, "_execute_feature_sqls", execute),
+            patch.object(RF2SQLEngine, "_execute_feature_sqls", execute),
         ):
             results.append(
                 compute_dfs_features(
@@ -108,13 +108,13 @@ def test_merge_flag_controls_all_grouping(
                     key_mappings=key_mappings,
                     cutoff_time_column="interaction_time" if use_cutoff else None,
                     config_overrides={
-                        "engine": "dfs2sql",
+                        "engine": "rf2sql",
                         "engine_path": ":memory:",
                         "max_depth": 3,
                         "agg_primitives": ["min", "max", "mean"],
                         "use_cutoff_time": use_cutoff,
-                        "dfs2sql_merge_queries": enabled,
-                        "dfs2sql_threads": 2,
+                        "rf2sql_merge_queries": enabled,
+                        "rf2sql_threads": 2,
                     },
                 )
             )
@@ -146,7 +146,7 @@ def test_parallel_matches_sequential(
     repeated["interaction_time"] = pd.Timestamp("2024-01-03")
     target_dataframe = pd.concat([target_dataframe, repeated], ignore_index=True)
     overrides = {
-        "engine": "dfs2sql",
+        "engine": "rf2sql",
         "max_depth": depth,
         "agg_primitives": ["count", "mean", "min", "max", "std"],
         "use_cutoff_time": use_cutoff,
@@ -160,8 +160,8 @@ def test_parallel_matches_sequential(
         cutoff_time_column=cutoff,
         config_overrides={
             **overrides,
-            "dfs2sql_sql_workers": 1,
-            "dfs2sql_merge_queries": False,
+            "rf2sql_sql_workers": 1,
+            "rf2sql_merge_queries": False,
             "engine_path": str(tmp_path / "reference.db"),
         },
     )
@@ -172,11 +172,11 @@ def test_parallel_matches_sequential(
         cutoff_time_column=cutoff,
         config_overrides={
             **overrides,
-            "dfs2sql_sql_workers": workers,
+            "rf2sql_sql_workers": workers,
             "engine_path": ":memory:" if in_memory else str(tmp_path / "candidate.db"),
-            "dfs2sql_threads": 2,
-            "dfs2sql_memory_limit": "256MB",
-            "dfs2sql_temp_directory": str(tmp_path / "spill"),
+            "rf2sql_threads": 2,
+            "rf2sql_memory_limit": "256MB",
+            "rf2sql_temp_directory": str(tmp_path / "spill"),
         },
     )
     pd.testing.assert_frame_equal(seq, par, rtol=1e-10, atol=1e-12)
@@ -184,8 +184,8 @@ def test_parallel_matches_sequential(
 
 @pytest.mark.parametrize("workers", [1, 2, 4])
 def test_workers_preserve_threads_and_share_memory(workers: int) -> None:
-    config = DFSConfig(dfs2sql_sql_workers=workers)
-    engine = DFS2SQLEngine(config)
+    config = DFSConfig(feature_planner="featuretools", rf2sql_sql_workers=workers)
+    engine = RF2SQLEngine(config)
     with duckdb.connect(":memory:") as db:
         db.execute("SET threads=3")
         db.execute("CREATE TABLE source AS SELECT 7 AS value")
@@ -200,10 +200,10 @@ def test_workers_preserve_threads_and_share_memory(workers: int) -> None:
 
 
 def test_worker_error_leaves_database_usable() -> None:
-    config = DFSConfig(dfs2sql_sql_workers=2)
+    config = DFSConfig(feature_planner="featuretools", rf2sql_sql_workers=2)
     with duckdb.connect(":memory:") as db:
         with pytest.raises(duckdb.CatalogException):
-            DFS2SQLEngine(config)._execute_feature_sqls(
+            RF2SQLEngine(config)._execute_feature_sqls(
                 [parse_one("SELECT * FROM missing"), parse_one("SELECT 1")],
                 db=db,
                 config=config,

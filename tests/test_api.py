@@ -69,6 +69,7 @@ class TestPhase4API:
             cutoff_time_column="timestamp",
             config_overrides={
                 "max_depth": 2,
+                "feature_planner": "featuretools",
                 "engine": "featuretools"
             }
         )
@@ -86,6 +87,7 @@ class TestPhase4API:
         rdb = load_rdb(str(test_rdb_path))
         
         config = DFSConfig(
+            feature_planner="featuretools",
             max_depth=1,
             engine="featuretools",
             agg_primitives=["count", "mean"]
@@ -119,7 +121,7 @@ class TestPhase4API:
         # Create DFS pipeline
         pipeline = DFSPipeline(
             transform_pipeline=transform_pipeline,
-            dfs_config=DFSConfig(max_depth=2, engine="featuretools")
+            dfs_config=DFSConfig(feature_planner="featuretools", max_depth=2, engine="featuretools")
         )
         
         features_df = pipeline.compute_features(
@@ -145,16 +147,20 @@ class TestPhase4API:
             target_dataframe=sample_target_df,
             key_mappings={"user_id": "user.user_id", "item_id": "item.item_id"},
             cutoff_time_column="timestamp",
-            config_overrides={"max_depth": 2, "engine": "featuretools"}
+            config_overrides={
+                "max_depth": 2,
+                "feature_planner": "featuretools",
+                "engine": "featuretools",
+            }
         )
         
-        # Test DFS2SQL engine  
+        # Test RF2SQL engine  
         sql_features = compute_dfs_features(
             rdb=rdb,
             target_dataframe=sample_target_df,
             key_mappings={"user_id": "user.user_id", "item_id": "item.item_id"},
             cutoff_time_column="timestamp",
-            config_overrides={"max_depth": 2, "engine": "dfs2sql"}
+            config_overrides={"max_depth": 2, "engine": "rf2sql"}
         )
         
         # Both should generate features
@@ -168,7 +174,7 @@ class TestPhase4API:
 
 def test_dfs_config_warns_on_unknown_keyword():
     with pytest.warns(UserWarning, match=r"Unknown DFSConfig key 'max_dpeth' in DFSConfig is ignored\. Did you mean 'max_depth'\?"):
-        config = DFSConfig(engine="dfs2sql", max_dpeth=3)
+        config = DFSConfig(feature_planner="featuretools", engine="rf2sql", max_dpeth=3)
     assert config.max_depth == DFSConfig().max_depth
     assert not hasattr(config, "max_dpeth")
 
@@ -181,7 +187,7 @@ def test_dfs_config_known_keywords_do_not_warn():
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        DFSConfig(engine="dfs2sql", max_depth=3, engine_path=":memory:")
+        DFSConfig(feature_planner="featuretools", engine="rf2sql", max_depth=3, engine_path=":memory:")
 
 
 def test_config_overrides_warn_on_unknown_keys(tiny_rdb):
@@ -191,7 +197,7 @@ def test_config_overrides_warn_on_unknown_keys(tiny_rdb):
             tiny_rdb,
             target,
             key_mappings={"user_id": "user.user_id"},
-            config=DFSConfig(engine="dfs2sql", engine_path=":memory:", agg_primitives=["count"]),
+            config=DFSConfig(feature_planner="featuretools", engine="rf2sql", engine_path=":memory:", agg_primitives=["count"]),
             # "copy" is a method on pydantic models, not a field; it must not be set.
             config_overrides={"max_depth": 1, "copy": 1},
         )

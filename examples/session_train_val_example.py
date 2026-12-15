@@ -2,7 +2,7 @@
 Train/val (or test) feature generation with DFSSession.
 
 Demonstrates plan-once / ingest-once reuse when the RDB is shared across splits.
-Requires engine=\"dfs2sql\".
+Requires engine=\"rf2sql\".
 """
 
 from loguru import logger
@@ -74,7 +74,7 @@ def main():
 
     key_mappings = {"user_id": "user.user_id", "item_id": "item.item_id"}
     config = fastdfs.DFSConfig(
-        engine="dfs2sql",
+        engine="rf2sql",
         engine_path=":memory:",
         max_depth=2,
         agg_primitives=["count", "mean", "max", "min"],
