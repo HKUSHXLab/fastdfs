@@ -38,18 +38,49 @@ class JoinDirection(Enum):
     SKIP_BACKWARD = 3
 
 
-def encode_column_for_sql(name) -> str:
-    replaced_string = name.replace("(", "{")  # raplace ( to {
-    replaced_string = replaced_string.replace(")", "}")  # raplace ) to }
-    replaced_string = replaced_string.replace(".", "-")  # replace . to -
-    return replaced_string  # add "``"
+def _sql_alias(name: str) -> str:
+    """Spell a feature name so it is not a qualifier or a function call.
+
+    ``.`` separates ``table.column`` and ``()`` starts a call. The alias is only
+    a label inside the query. ``SqlColumnNames`` remembers the original and
+    restores it when the result comes back, so a hyphen in the original name
+    is not treated as a stand-in for ``.``.
+    """
+    return name.replace("(", "{").replace(")", "}").replace(".", "-")
 
 
-def decode_column_from_sql(name) -> str:
-    replaced_string = name.replace("{", "(")  # raplace { to (
-    replaced_string = replaced_string.replace("}", ")")  # raplace } to )
-    replaced_string = replaced_string.replace("-", ".")  # replace - to .
-    return replaced_string
+class SqlColumnNames:
+    """Original feature name ↔ the alias used in SQL.
+
+    One compiler owns one map. The same original always gets the same alias.
+    Two originals that would otherwise spell the same alias get a suffix.
+    """
+
+    def __init__(self) -> None:
+        self._alias_of: Dict[str, str] = {}
+        self._original_of: Dict[str, str] = {}
+
+    def alias(self, original: str) -> str:
+        existing = self._alias_of.get(original)
+        if existing is not None:
+            return existing
+        alias = _sql_alias(original)
+        if alias in self._original_of and self._original_of[alias] != original:
+            n = 2
+            while f"{alias}__{n}" in self._original_of:
+                n += 1
+            alias = f"{alias}__{n}"
+        self._alias_of[original] = alias
+        self._original_of[alias] = original
+        return alias
+
+    def original(self, alias: str) -> str:
+        """Return the feature name for a SQL alias. Unknown labels pass through."""
+        return self._original_of.get(alias, alias)
+
+    def restore(self, columns: List[str]) -> Dict[str, str]:
+        """Rename only columns that this compiler aliased."""
+        return {column: self._original_of[column] for column in columns if column in self._original_of}
 
 
 def str_to_quoted_identifier(name: str) -> Optional[Identifier]:
@@ -72,11 +103,13 @@ class FeatureBlock:
         index_col: Optional[str] = None,
         column_type_map: Optional[Dict[Tuple[str, str], str]] = None,
         include_cutoff_time: bool = False,
+        column_names: Optional[SqlColumnNames] = None,
     ):
         """
         1. initialize the info from ft.Feature
         """
         self._feature = feature
+        self._column_names = column_names if column_names is not None else SqlColumnNames()
         self._target_table_name = feature.dataframe_name
         self._primitive = feature.primitive
         self._key_to_join_parent = key_to_join_parent
@@ -112,7 +145,7 @@ class FeatureBlock:
             child_generated_column_name = None
             if is_aggregation_primitive(self._primitive):
                 child_group_by_primitive = self._primitive
-                child_generated_column_name = encode_column_for_sql(
+                child_generated_column_name = self._column_names.alias(
                     self._feature.get_name()
                 )
             """
@@ -127,13 +160,15 @@ class FeatureBlock:
                 is_first=False,
                 column_type_map=self._column_type_map,
                 include_cutoff_time=self._include_cutoff_time,
+                column_names=self._column_names,
             )
         """
             3.get alias table name after building child featureblock
         """
         self._alias_table_name = self._generate_alias_table_name()
         if self._child is None:
-            self._target_column_name = encode_column_for_sql(self._feature.get_name())
+            # Leaf name is a real table column, not a generated alias.
+            self._target_column_name = self._feature.get_name()
         else:
             self._target_column_name = self._child._generated_column_name
         if self._generated_column_name is None:
@@ -753,7 +788,9 @@ def features2sql(
     time_col_mapping: Dict[str, str],
     column_type_map: Optional[Dict[Tuple[str, str], str]] = None,
     include_cutoff_time: bool = False,
+    column_names: Optional[SqlColumnNames] = None,
 ) -> List[Select]:
+    names = column_names if column_names is not None else SqlColumnNames()
     if has_cutoff_time:
         target_table = features[0].dataframe_name
         target_time_ast, temp_target_table_name = gen_target_temp_time_table(
@@ -766,11 +803,12 @@ def features2sql(
         for f in features:
             feature_block = FeatureBlockWithCutoffTime(
                 f,
-                generated_column_name=encode_column_for_sql(f.get_name()),
+                generated_column_name=names.alias(f.get_name()),
                 is_first=True,
                 index_col=index_name,
                 column_type_map=column_type_map,
                 include_cutoff_time=include_cutoff_time,
+                column_names=names,
             )
             if feature_block.has_skip_backward_relationships():
                 logger.warning(
@@ -811,10 +849,11 @@ def features2sql(
     for f in features:
         feature_block = FeatureBlock(
             f,
-            generated_column_name=encode_column_for_sql(f.get_name()),
+            generated_column_name=names.alias(f.get_name()),
             is_first=True,
             index_col=index_name,
             column_type_map=column_type_map,
+            column_names=names,
         )
         sql = feature_block.gen_sql()
         logger.debug(f"Generated SQL for {f.get_name()}: \n" f"{format_sql(sql.sql())}")

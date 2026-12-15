@@ -29,7 +29,7 @@ from .base_engine import (
 )
 from .duckdb_database import DuckDBBuilder
 from .feature_objects import is_identity
-from .gen_sqls import decode_column_from_sql, features2sql
+from .gen_sqls import SqlColumnNames, features2sql
 from .merge_sql import merge_queries
 
 __all__ = ['RF2SQLEngine', 'assemble_rf2sql_feature_frames']
@@ -348,6 +348,7 @@ class RF2SQLEngine(DFSEngine):
             cutoff_time_col_name = None
 
         column_type_map = self._build_column_type_map(builder.db)
+        self._sql_column_names = SqlColumnNames()
         sqls = features2sql(
             features,
             target_index,
@@ -357,10 +358,11 @@ class RF2SQLEngine(DFSEngine):
             time_col_mapping=time_columns,
             column_type_map=column_type_map,
             include_cutoff_time=config.include_cutoff_time,
+            column_names=self._sql_column_names,
         )
         column_order = list(
             dict.fromkeys(
-                decode_column_from_sql(name)
+                self._sql_column_names.original(name)
                 for query in sqls
                 for name in query.named_selects
                 if name != cutoff_time_col_name
@@ -451,14 +453,17 @@ class RF2SQLEngine(DFSEngine):
     def _effective_sql_workers(self, config: DFSConfig) -> int:
         return max(1, int(getattr(config, "rf2sql_sql_workers", 1) or 1))
 
-    @staticmethod
     def _postprocess_sql_frame(
+        self,
         dataframe: pd.DataFrame,
         cutoff_time_col_name: Optional[str],
     ) -> pd.DataFrame:
         if cutoff_time_col_name is not None and cutoff_time_col_name in dataframe.columns:
             dataframe = dataframe.drop(columns=[cutoff_time_col_name])
-        return dataframe.rename(decode_column_from_sql, axis="columns")
+        names = getattr(self, "_sql_column_names", None)
+        if names is None:
+            return dataframe
+        return dataframe.rename(columns=names.restore(list(dataframe.columns)))
 
     def _execute_feature_sqls(
         self,
