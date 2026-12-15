@@ -39,7 +39,9 @@ dependencies = [
     "pyarrow<21.0.0",
     
     # Relational feature execution. Featuretools is an optional planner and engine.
-    "hopkeeper>=0.1.1",
+    # Branch pin: feat/unified-fast-api includes all, any, num_true, and percent_true.
+    # A PyPI version cannot, because 0.1.1a1 is the previous commit and 0.1.1 is older.
+    "hopkeeper @ git+https://github.com/HKUSHXLab/HopKeeper.git@feat/unified-fast-api",
     "woodwork",
     "sqlalchemy",
     "duckdb",
@@ -70,6 +72,8 @@ dev = [
     "isort>=5.10.0",
     "flake8>=5.0.0",
     "mypy>=0.991",
+    # The test suite imports the Featuretools planner and engine at collection.
+    "featuretools",
 ]
 
 
