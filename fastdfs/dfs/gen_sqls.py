@@ -124,6 +124,14 @@ class FeatureBlock:
         self._include_cutoff_time = include_cutoff_time
         self._use_cutoff_time = False
         self._column_type_map = column_type_map or {}
+        # Cutoff CTEs may expose a source column under another name when two
+        # selected expressions would otherwise share one. None means the
+        # physical column name.
+        self._cte_key_name = None
+        self._cte_value_name = None
+        self._cte_child_join_name = None
+        # Name of this block's join key in its own SELECT output.
+        self._exposed_join_key = None
         self._build()
 
         if group_by_primitive is None and self._child is not None:
@@ -261,6 +269,44 @@ class FeatureBlock:
         assert self._child is not None
         return self._child._alias_table_name
 
+    def _source_join_key_name(self) -> Optional[str]:
+        """Join-key column name on this block's FROM table."""
+        if self._key_to_join_parent is None:
+            return None
+        return self._cte_key_name or self._key_to_join_parent
+
+    def _payload_output_name(self) -> str:
+        """Name of the feature value in this block's SELECT output."""
+        if self._group_by_primitive is not None or self._is_first:
+            return self._generated_column_name
+        if self._child is not None:
+            return self._child._generated_column_name
+        return self._cte_value_name or self._target_column_name
+
+    def _output_join_key_name(self) -> Optional[str]:
+        """Join-key name in this block's SELECT output.
+
+        A value column that shares the join key's name (``patients.hadm_id``
+        next to ``admissions.hadm_id``) must keep the name the aggregate
+        already references. The key is then labeled ``{name}__join``.
+        """
+        source = self._source_join_key_name()
+        if source is None:
+            return None
+        taken = {self._payload_output_name()}
+        if self._is_first and self._index_col is not None:
+            taken.add(self._index_col)
+        time_col = getattr(self, "_time_col", None)
+        if time_col is not None:
+            taken.add(time_col)
+        name = source
+        if name not in taken:
+            return name
+        candidate = f"{source}__join"
+        while candidate in taken:
+            candidate = f"{candidate}__join"
+        return candidate
+
     def _get_columns_to_select(self, table_name=None) -> List[Column]:
         """Get the columns to select from the target table.
 
@@ -272,13 +318,20 @@ class FeatureBlock:
         else:
             target_table_name = table_name
         columns = []
-        if self._key_to_join_parent is not None:
-            columns.append(
-                Column(
-                    this=str_to_quoted_identifier(self._key_to_join_parent),
-                    table=str_to_quoted_identifier(table_to_join_parent),
-                )
+        source_key = self._source_join_key_name()
+        exposed_key = self._output_join_key_name()
+        self._exposed_join_key = exposed_key
+        if source_key is not None:
+            key_column = Column(
+                this=str_to_quoted_identifier(source_key),
+                table=str_to_quoted_identifier(table_to_join_parent),
             )
+            if exposed_key != source_key:
+                key_column = Alias(
+                    this=key_column,
+                    alias=str_to_quoted_identifier(exposed_key),
+                )
+            columns.append(key_column)
         is_aggregation = self._group_by_primitive is not None
         if self._child is not None:
             assert self._child._alias_table_name is not None
@@ -287,8 +340,9 @@ class FeatureBlock:
                 table=str_to_quoted_identifier(self._child._alias_table_name),
             )
         else:
+            value_name = self._cte_value_name or self._target_column_name
             source_column = Column(
-                this=str_to_quoted_identifier(self._target_column_name),
+                this=str_to_quoted_identifier(value_name),
                 table=str_to_quoted_identifier(target_table_name),
             )
 
@@ -330,7 +384,7 @@ class FeatureBlock:
         table_to_join_parent = self._get_table_to_join_parent()
         return [
             Column(
-                this=str_to_quoted_identifier(self._key_to_join_parent),
+                this=str_to_quoted_identifier(self._source_join_key_name()),
                 table=str_to_quoted_identifier(table_to_join_parent),
             )
         ]
@@ -345,15 +399,19 @@ class FeatureBlock:
 
     def _get_child_join_condition(self) -> EQ:
         target_join_key, child_join_key = self._get_join_keys()
+        # Either side may have been renamed so a value column can keep the
+        # shared name. Join the names those SELECTs actually expose.
+        target_key = self._cte_child_join_name or target_join_key
+        child_key = self._child._exposed_join_key or child_join_key
         target_table_name = self._get_target_table_name()
-        child_table_name = this = self._child._alias_table_name
+        child_table_name = self._child._alias_table_name
         return EQ(
             this=Column(
-                this=str_to_quoted_identifier(target_join_key),
+                this=str_to_quoted_identifier(target_key),
                 table=str_to_quoted_identifier(target_table_name),
             ),
             expression=Column(
-                this=str_to_quoted_identifier(child_join_key),
+                this=str_to_quoted_identifier(child_key),
                 table=str_to_quoted_identifier(child_table_name),
             ),
         )
@@ -631,39 +689,48 @@ class FeatureBlockWithCutoffTime(FeatureBlock):
     def _get_intermediate_columns_to_select(
         self, parent_temp_time_table, time_col
     ) -> List[Column]:
+        """Columns of this cutoff CTE, each with its own output name.
+
+        The same physical column is selected once. A second expression that
+        would reuse that output name is labeled ``{name}__join``, and the
+        name this CTE actually exposes is recorded for later readers.
+        """
         columns = []
-        columns.append(
-            Column(
-                this=str_to_quoted_identifier(time_col),
-                table=str_to_quoted_identifier(parent_temp_time_table),
+        used_names = set()
+        seen_source = {}
+
+        def add(table: str, name: str) -> str:
+            source = (table, name)
+            if source in seen_source:
+                return seen_source[source]
+            expr = Column(
+                this=str_to_quoted_identifier(name),
+                table=str_to_quoted_identifier(table),
             )
-        )
-        target_table_name = self._target_table_name
-        key_to_join_parent = self._key_to_join_parent
-        if key_to_join_parent is not None:
-            columns.append(
-                Column(
-                    this=str_to_quoted_identifier(key_to_join_parent),
-                    table=str_to_quoted_identifier(target_table_name),
-                )
-            )
+            out_name = name
+            if out_name in used_names:
+                out_name = f"{name}__join"
+                while out_name in used_names:
+                    out_name = f"{out_name}__join"
+            if out_name != name:
+                expr = Alias(this=expr, alias=str_to_quoted_identifier(out_name))
+            used_names.add(out_name)
+            seen_source[source] = out_name
+            columns.append(expr)
+            return out_name
+
+        # Readers of this CTE (the feature SELECT, GROUP BY, and the child
+        # cutoff join) use these exposed names, not the source names.
+        self._time_col = add(parent_temp_time_table, time_col)
+        if self._key_to_join_parent is not None:
+            self._cte_key_name = add(self._target_table_name, self._key_to_join_parent)
         if self._child is not None:
             this_join_key, _ = self._get_join_keys()
-            columns.append(
-                Column(
-                    this=str_to_quoted_identifier(this_join_key),
-                    table=str_to_quoted_identifier(target_table_name),
-                )
-            )
+            self._cte_child_join_name = add(self._target_table_name, this_join_key)
         else:
-            columns.append(
-                Column(
-                    this=str_to_quoted_identifier(self._target_column_name),
-                    table=str_to_quoted_identifier(target_table_name),
-                )
+            self._cte_value_name = add(
+                self._target_table_name, self._target_column_name
             )
-        # Unique columns
-        columns = list(set(columns))
         return columns
 
     def _get_cutoff_time_joins(
@@ -741,7 +808,7 @@ class FeatureBlockWithCutoffTime(FeatureBlock):
             this_join_key, _ = self._get_join_keys()
             child_asts, child_temp_tables = self._child.gen_intermediate_timestamp_sql(
                 parent_temp_time_table=temp_time_table_name,
-                parent_join_key=this_join_key,
+                parent_join_key=self._cte_child_join_name or this_join_key,
                 parent_time_col=self._time_col,
                 parent_join_direction=self._get_join_direction(),
                 time_col_mapping=time_col_mapping,
