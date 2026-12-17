@@ -182,7 +182,7 @@ def test_hopkeeper_planner_rejects_the_old_unique_name():
     with pytest.raises(ValueError, match="n_unique"):
         engine.prepare_features(
             _orders_rdb(),
-            pd.DataFrame({"uid": ["u1"], "__target_index__": [0]}),
+            pd.DataFrame({"uid": ["u1"], "__index__": [0]}),
             {"uid": "users.uid"},
             None,
             config,
@@ -207,7 +207,7 @@ def test_hopkeeper_planner_rejects_featuretools_only_primitives():
     with pytest.raises(ValueError, match="quantile_25"):
         engine.prepare_features(
             _orders_rdb(),
-            pd.DataFrame({"uid": ["u1"], "__target_index__": [0]}),
+            pd.DataFrame({"uid": ["u1"], "__index__": [0]}),
             {"uid": "users.uid"},
             None,
             config,

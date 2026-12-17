@@ -63,7 +63,7 @@ def assemble_rf2sql_feature_frames(
     Args:
         dataframes: One DataFrame per successful DuckDB query; each includes ``target_index``
             and one or more feature columns.
-        target_index: Name of the synthetic target key column (e.g. ``__target_index__``).
+        target_index: Name of the synthetic target key column (e.g. ``__index__``).
         canonical_index: Row order for the output; typically ``target_dataframe[target_index]``.
         concat_chunk_size: Number of skinny frames to concat per intermediate block.
 
@@ -336,7 +336,7 @@ class RF2SQLEngine(DFSEngine):
         Must run after the RDB tables and the target are ingested, because column
         types are read from DuckDB.
         """
-        target_index = "__target_index__"
+        target_index = "__index__"
         has_cutoff_time = config.use_cutoff_time and cutoff_time_column is not None
         if has_cutoff_time:
             time_columns = builder.time_columns
@@ -383,7 +383,7 @@ class RF2SQLEngine(DFSEngine):
         cutoff_time_col_name: Optional[str],
     ) -> pd.DataFrame:
         """Run frozen SQLs and stitch results into a feature matrix keyed by target index."""
-        target_index = "__target_index__"
+        target_index = "__index__"
         logger.debug("Executing SQLs ...")
         dataframes = self._execute_feature_sqls(
             sqls,
@@ -428,7 +428,7 @@ class RF2SQLEngine(DFSEngine):
         config: DFSConfig
     ) -> pd.DataFrame:
         """Compute feature values using SQL generation (one-shot; opens a fresh DuckDB)."""
-        target_index = "__target_index__"
+        target_index = "__index__"
         builder, engine_path = self.open_builder(config)
         try:
             self.ingest_rdb_tables(builder, rdb, features)

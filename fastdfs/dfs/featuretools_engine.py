@@ -34,7 +34,7 @@ class FeaturetoolsEngine(DFSEngine):
         # Rebuild EntitySet for computation (could be optimized to reuse from prepare phase)
         entity_set = self._build_entity_set_from_rdb(rdb)
         target_entity_name = "__target__"
-        target_index = "__target_index__"  # Target index is already handled by base class
+        target_index = "__index__"  # Target index is already handled by base class
         
         # Handle cutoff time processing
         target_df_copy = target_dataframe.copy()

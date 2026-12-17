@@ -18,7 +18,7 @@ def test_hyphen_and_dot_do_not_share_an_alias():
     assert names.original(dotted_alias) == dotted
     assert names.original(hyphen_alias) == hyphen
     assert names.alias(hyphen) == hyphen_alias
-    assert names.original("__target_index__") == "__target_index__"
+    assert names.original("__index__") == "__index__"
 
 
 def test_hyphenated_measure_name_survives_rf2sql():

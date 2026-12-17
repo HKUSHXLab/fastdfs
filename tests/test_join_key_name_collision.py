@@ -47,7 +47,7 @@ def _mean_of_stay_column(column_name: str):
 def _sql_for(feature, has_cutoff_time=True):
     return features2sql(
         [feature],
-        index_name="__target_index__",
+        index_name="__index__",
         has_cutoff_time=has_cutoff_time,
         cutoff_time_table_name="cutoff_time",
         cutoff_time_col_name="cutoff",
@@ -61,14 +61,14 @@ def _load(con):
     con.execute(
         """
         CREATE TABLE stay (
-            stay_id VARCHAR, hadm_id DOUBLE, score DOUBLE, __target_index__ BIGINT
+            stay_id VARCHAR, hadm_id DOUBLE, score DOUBLE, __index__ BIGINT
         );
         CREATE TABLE visit (hadm_id VARCHAR, stay_id VARCHAR);
         CREATE TABLE event (
             event_id VARCHAR, stay_id VARCHAR, hadm_id VARCHAR, ts TIMESTAMP
         );
         CREATE TABLE cutoff_time (
-            __target_index__ BIGINT, cutoff TIMESTAMP
+            __index__ BIGINT, cutoff TIMESTAMP
         );
         INSERT INTO stay VALUES ('1', 10, 7, 0), ('2', 20, 9, 1);
         INSERT INTO visit VALUES ('100', '1'), ('200', '2');

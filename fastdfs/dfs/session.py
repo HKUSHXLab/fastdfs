@@ -156,7 +156,7 @@ class DFSSession:
                 self._cutoff_dtype = target_df_for_engine[cutoff_col].dtype
         if not self._features:
             # Match one-shot: no features means the target comes back unchanged.
-            return target_df_with_index.drop(columns="__target_index__")
+            return target_df_with_index.drop(columns="__index__")
         if not just_planned:
             assert self._builder is not None
             self._ingest_target(self._builder, target_df_for_engine)
@@ -180,11 +180,11 @@ class DFSSession:
         if self.feature_columns_ is None:
             # Stable output feature column order (after renames), excluding target index.
             self.feature_columns_ = [
-                c for c in feature_matrix.columns if c != "__target_index__"
+                c for c in feature_matrix.columns if c != "__index__"
             ]
             self.n_features_ = len(self.feature_columns_)
         else:
-            feature_matrix = feature_matrix[["__target_index__"] + self.feature_columns_]
+            feature_matrix = feature_matrix[["__index__"] + self.feature_columns_]
 
         return self._engine._join_features_to_target(
             target_df_with_index, feature_matrix, target_dataframe.index
@@ -212,7 +212,7 @@ class DFSSession:
         self._engine.ingest_or_replace_target(
             builder,
             target_df_for_engine,
-            "__target_index__",
+            "__index__",
             self._cutoff_time_column,
             list(self._key_mappings),
             replace=True,

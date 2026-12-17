@@ -10,7 +10,7 @@ from fastdfs.dfs.rf2sql_engine import (
     merge_rf2sql_feature_frames_legacy,
 )
 
-TARGET = "__target_index__"
+TARGET = "__index__"
 
 
 def _shuffled_rows(df: pd.DataFrame, seed: int = 0) -> pd.DataFrame:

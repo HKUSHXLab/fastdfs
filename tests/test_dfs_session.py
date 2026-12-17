@@ -144,7 +144,7 @@ def test_session_val_matches_oneshot_val(
 
 
 def test_reserved_target_index_column_raises(tiny_rdb, dfs_config, train_target):
-    target = train_target.assign(__target_index__=[5, 6])
+    target = train_target.assign(__index__=[5, 6])
     with pytest.raises(ValueError, match="reserved column name"):
         compute_dfs_features(
             tiny_rdb,

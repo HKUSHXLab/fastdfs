@@ -354,13 +354,13 @@ class DFSEngine:
         key_mappings: Dict[str, str],
         cutoff_time_column: Optional[str],
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-        """Add ``__target_index__`` and keep only the columns engines may see.
+        """Add ``__index__`` and keep only the columns engines may see.
 
         Returns ``(target_df_with_index, target_df_for_engine)``: the full target
         with the index column, and a defensive copy holding only the index, key
         and cutoff columns, which engines are free to mutate.
         """
-        target_index = "__target_index__"
+        target_index = "__index__"
         if target_index in target_dataframe.columns:
             raise ValueError(f"Target dataframe cannot contain reserved column name '{target_index}'.")
         # Assign creates a new dataframe but reuses underlying blocks where possible.
@@ -404,8 +404,8 @@ class DFSEngine:
         feature_matrix: pd.DataFrame,
         original_index: pd.Index,
     ) -> pd.DataFrame:
-        """Join features onto the target rows by ``__target_index__`` and restore the original index."""
-        target_index = "__target_index__"
+        """Join features onto the target rows by ``__index__`` and restore the original index."""
+        target_index = "__index__"
         if target_index not in feature_matrix.columns:
             raise ValueError(f"Feature matrix is missing the target index column '{target_index}'.")
 
@@ -535,7 +535,7 @@ class DFSEngine:
         entity_set = self._build_entity_set_from_rdb(rdb)
 
         target_entity_name = "__target__"
-        target_index = "__target_index__"
+        target_index = "__index__"
 
         # Woodwork converts registered frames in place; plan on a copy so the frame
         # engines later compute from never depends on planning.
@@ -736,13 +736,13 @@ class DFSEngine:
         Contract:
         1. Input `target_dataframe`:
            - Contains ONLY the necessary columns:
-             - `__target_index__`: Unique identifier for alignment.
+             - `__index__`: Unique identifier for alignment.
              - Columns specified in `key_mappings`.
              - `cutoff_time_column` (if provided).
            - Does NOT contain other columns from the original user input.
         
         2. Output DataFrame:
-           - Must contain `__target_index__` column (or index) for alignment.
+           - Must contain `__index__` column (or index) for alignment.
            - Must contain the computed feature columns.
            - Should NOT contain columns from the input `target_dataframe` (keys, cutoff time)
              to avoid duplication when merging back to the original data.
